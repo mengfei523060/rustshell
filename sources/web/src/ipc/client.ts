@@ -238,3 +238,27 @@ export const transferCancel = (taskId: string) =>
   invoke<void>("transfer_cancel", { taskId });
 export const transferRetry = (taskId: string) =>
   invoke<string[]>("transfer_retry", { taskId });
+
+// ---- P2.6 目录跟随集成钩子（PLAN §2.5 install_integration + 卸载/状态扩展）----
+
+/** 集成状态（后端 IntegrationInfo，camelCase） */
+export interface IntegrationInfo {
+  /** rc 文件中是否已有标记块 */
+  installed: boolean;
+  /** 实际（探测或指定）shell */
+  shell: string;
+  /** rc 文件路径 */
+  path: string;
+}
+
+/** 查询安装状态（探测 shell + 标记块检查） */
+export const integrationStatus = (id: string) =>
+  invoke<IntegrationInfo>("integration_status", { id });
+
+/** 安装钩子（幂等；shell 缺省/auto=自动探测 bash/zsh/fish） */
+export const integrationInstall = (id: string, shell?: string) =>
+  invoke<IntegrationInfo>("integration_install", { id, shell: shell ?? null });
+
+/** 卸载钩子（bash/zsh 移除标记块；fish 删除专用文件） */
+export const integrationUninstall = (id: string, shell?: string) =>
+  invoke<IntegrationInfo>("integration_uninstall", { id, shell: shell ?? null });

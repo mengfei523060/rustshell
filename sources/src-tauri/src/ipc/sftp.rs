@@ -14,7 +14,7 @@ fn err(e: anyhow::Error) -> String {
 }
 
 /// 取数据连接句柄；未建立时给出可操作的错误提示。
-fn require_sftp(
+pub(crate) fn require_sftp(
     mgr: &SessionManager,
     id: &str,
 ) -> Result<std::sync::Arc<russh_sftp::client::SftpSession>, String> {

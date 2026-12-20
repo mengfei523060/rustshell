@@ -11,6 +11,7 @@ import {
   type SortKey,
 } from "../../stores/files";
 import { useTransfers } from "../../stores/transfers";
+import IntegrationDialog from "./IntegrationDialog";
 
 /** 权限位 → rwxrwxrwx 字符串（低 9 位）。 */
 export function formatPerms(p: number | null): string {
@@ -76,6 +77,7 @@ export default function FileBrowser() {
   } = useFiles();
 
   const [newName, setNewName] = useState("");
+  const [integOpen, setIntegOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [ctx, setCtx] = useState<CtxMenu | null>(null);
@@ -255,6 +257,14 @@ export default function FileBrowser() {
         >
           跟随
         </button>
+        <button
+          className="tool-btn"
+          disabled={!sessionId}
+          onClick={() => setIntegOpen(true)}
+          title="安装/卸载远端 shell 钩子（cd 发 OSC 7）"
+        >
+          集成
+        </button>
       </div>
 
       {error && <div className="file-error">{error}</div>}
@@ -368,6 +378,13 @@ export default function FileBrowser() {
             删除
           </div>
         </div>
+      )}
+      {sessionId && (
+        <IntegrationDialog
+          sessionId={sessionId}
+          open={integOpen}
+          onClose={() => setIntegOpen(false)}
+        />
       )}
     </div>
   );

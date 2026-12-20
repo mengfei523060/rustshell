@@ -158,7 +158,11 @@ pub fn run() {
             ipc::transfer::sftp_upload,
             ipc::transfer::transfer_list,
             ipc::transfer::transfer_cancel,
-            ipc::transfer::transfer_retry
+            ipc::transfer::transfer_retry,
+            // P2.6 目录跟随集成钩子（PLAN §2.5 install_integration + 卸载/状态扩展）
+            ipc::integration::integration_install,
+            ipc::integration::integration_uninstall,
+            ipc::integration::integration_status
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

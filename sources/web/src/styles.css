@@ -990,3 +990,44 @@ body {
   font-size: 13px;
   pointer-events: none;
 }
+
+/* ---- P2.6 目录跟随集成对话框 ---- */
+.integration-modal {
+  min-width: 380px;
+  max-width: 460px;
+}
+.integration-status {
+  margin: 4px 0 12px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+.integration-on {
+  color: var(--ok);
+}
+.integration-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.integration-row select {
+  flex: 1;
+  background: var(--bg-panel);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+  font-size: 13px;
+}
+.integration-hint {
+  font-size: 12px;
+  color: var(--fg-dim);
+  line-height: 1.5;
+  margin: 0 0 10px;
+}
+.integration-hint code {
+  background: var(--bg-panel);
+  padding: 0 4px;
+  border-radius: 3px;
+}
