@@ -1328,3 +1328,293 @@ body {
   display: inline-block;
   min-width: 58px;
 }
+
+/* ============ P4 命令系统（CommandPanel 底部面板 + QuickBar 右侧抽屉） ============ */
+.cmd-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-panel);
+  overflow: hidden;
+}
+.cmd-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.cmd-mode {
+  display: flex;
+  gap: 4px;
+}
+.cmd-input {
+  flex: 1;
+  min-width: 120px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 13px;
+  font-family: var(--mono, monospace);
+}
+.cmd-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.cmd-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0;
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.cmd-field .cmd-input {
+  width: 100%;
+}
+.cmd-textarea {
+  width: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-family: var(--mono, monospace);
+  resize: vertical;
+}
+.cmd-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.cmd-mono {
+  font-family: var(--mono, monospace);
+}
+.cmd-required {
+  color: var(--err);
+}
+.cmd-sessions {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.cmd-sessions-label {
+  font-size: 12px;
+  color: var(--fg-dim);
+  flex-shrink: 0;
+}
+.cmd-link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.cmd-link:hover {
+  text-decoration: underline;
+}
+.cmd-session-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.cmd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  color: var(--fg-dim);
+}
+.cmd-chip.on {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+.cmd-chip.open::after {
+  content: "●";
+  font-size: 8px;
+  color: var(--ok);
+}
+.cmd-chip input {
+  accent-color: var(--accent);
+}
+.cmd-templates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.cmd-none {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.cmd-results {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 12px;
+}
+.cmd-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 8px;
+}
+.cmd-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 60px;
+}
+.cmd-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cmd-card-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmd-exit {
+  font-size: 11px;
+  font-family: var(--mono, monospace);
+  padding: 1px 6px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.cmd-exit-ok {
+  color: var(--ok);
+  border: 1px solid var(--ok);
+}
+.cmd-exit-warn {
+  color: #f9e2af;
+  border: 1px solid #f9e2af;
+}
+.cmd-exit-danger,
+.cmd-exit-run {
+  color: var(--err);
+  border: 1px solid var(--err);
+}
+.cmd-out,
+.cmd-err {
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 160px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.25);
+  user-select: text;
+}
+.cmd-err {
+  color: var(--err);
+}
+.cmd-err-msg {
+  font-size: 12px;
+  color: var(--err);
+}
+
+/* ---- QuickBar 右侧抽屉 ---- */
+.quick-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  z-index: 90;
+}
+.quick-bar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 320px;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border);
+  padding: 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.quick-bar .modal-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.quick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.quick-item {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 6px 8px;
+}
+.quick-item-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: none;
+  border: none;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+  min-width: 0;
+}
+.quick-item-main:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.quick-item-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+.quick-item-body {
+  font-family: var(--mono, monospace);
+  font-size: 11px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quick-item-ops {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.quick-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

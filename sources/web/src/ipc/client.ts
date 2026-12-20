@@ -418,3 +418,109 @@ export const tracerouteOnce = (
   host: string | null,
   maxHops?: number | null,
 ) => invoke<TraceResult>("traceroute_once", { sessionId, host, maxHops });
+
+// ---- P4 命令系统（PLAN §2.5/§3.8：模板/快捷命令 CRUD、批量执行、历史）----
+
+/** 模板占位符定义（params_json 数组元素；后端 TemplateParam）。 */
+export interface TemplateParam {
+  name: string;
+  /** 默认值（null = 无默认；选填且无默认 → 渲染为空串） */
+  default: string | null;
+  required: boolean;
+}
+
+/** 命令模板（后端 dao::Template，camelCase）。 */
+export interface Template {
+  id: string;
+  name: string;
+  /** 命令正文，含 {占位符}；$/{{/}} 转义 */
+  body: string;
+  /** 占位符定义 JSON（TemplateParam[] 序列化；null = 无占位符） */
+  paramsJson: string | null;
+}
+
+/** 模板创建/更新输入（id 缺省/空 = 新建）。 */
+export interface TemplateInput {
+  id?: string | null;
+  name: string;
+  body: string;
+  paramsJson?: string | null;
+}
+
+/** 快捷命令（后端 dao::QuickCmd）。 */
+export interface QuickCmd {
+  id: string;
+  title: string;
+  body: string;
+  sortOrder: number;
+}
+
+/** 快捷命令创建/更新输入（id 缺省/空 = 新建，排末尾）。 */
+export interface QuickCmdInput {
+  id?: string | null;
+  title: string;
+  body: string;
+}
+
+/** 历史命令行（后端 dao::HistoryItem）。 */
+export interface HistoryItem {
+  id: number;
+  sessionId: string | null;
+  cmd: string;
+  /** Unix 毫秒 */
+  ts: number;
+}
+
+/** 批量执行 chunk 类型（后端 BatchKind；serde camelCase → 小写）。 */
+export type BatchKind = "stdout" | "stderr" | "exit";
+
+/** 批量执行流式 chunk（后端 BatchChunk；Channel 载荷）。
+ * exit.text：退出码字符串（正常）/错误消息（失败）/空串（服务端未上报）。
+ * 前端判定：text 可 parse 为 i32 → 按退出码着色，否则按错误显示。 */
+export interface BatchChunk {
+  sessionId: string;
+  kind: BatchKind;
+  text: string;
+}
+
+/** run_template 聚合返回：每会话完整结果（后端 SessionOutcome）。 */
+export interface SessionOutcome {
+  sessionId: string;
+  sessionName: string;
+  /** None = 会话未执行（error）或服务端未上报 */
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  error: string | null;
+}
+
+export const listTemplates = () => invoke<Template[]>("list_templates");
+export const saveTemplate = (input: TemplateInput) =>
+  invoke<Template>("save_template", { input });
+export const deleteTemplate = (id: string) =>
+  invoke<void>("delete_template", { id });
+
+export const listQuick = () => invoke<QuickCmd[]>("list_quick");
+export const saveQuick = (input: QuickCmdInput) =>
+  invoke<QuickCmd>("save_quick", { input });
+export const deleteQuick = (id: string) => invoke<void>("delete_quick", { id });
+
+export const listHistory = (sessionId?: string | null, limit?: number) =>
+  invoke<HistoryItem[]>("list_history", { sessionId, limit });
+
+/**
+ * 批量执行：对每个选中会话各开 exec 通道并发执行，经 Channel 流式推送
+ * stdout/stderr/exit chunk（PLAN §3.8「所有机器 df -h」类运维动作）。
+ */
+export const batchExec = (
+  sessionIds: string[],
+  command: string,
+  onResult: Channel<BatchChunk>,
+) => invoke<void>("batch_exec", { sessionIds, command, onResult });
+
+/** 模板执行：渲染占位符 → 并发执行 → 聚合直接返回（不流式）。 */
+export const runTemplate = (
+  templateId: string,
+  sessionIds: string[],
+  params: Record<string, string>,
+) => invoke<SessionOutcome[]>("run_template", { templateId, sessionIds, params });

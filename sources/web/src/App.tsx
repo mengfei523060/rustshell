@@ -5,6 +5,8 @@ import SessionTree from "./components/session/SessionTree";
 import TerminalView from "./components/terminal/TerminalView";
 import FileBrowser from "./components/files/FileBrowser";
 import MonitorPanel from "./components/monitor/MonitorPanel";
+import CommandPanel from "./components/commands/CommandPanel";
+import QuickBar from "./components/commands/QuickBar";
 import SplitPane from "./components/layout/SplitPane";
 import TransferPanel from "./components/transfers/TransferPanel";
 import { useSessions } from "./stores/sessions";
@@ -13,6 +15,7 @@ import { useFiles } from "./stores/files";
 import { useTransfers } from "./stores/transfers";
 import { useMonitor } from "./stores/monitor";
 import { usePing } from "./stores/ping";
+import { useCommands } from "./stores/commands";
 import { STATUS_TEXT } from "./lib/bridge";
 import "./styles.css";
 
@@ -41,6 +44,11 @@ export default function App() {
   const applyTransferEvent = useTransfers((s) => s.applyEvent);
   const monitorOpen = useMonitor((s) => s.open);
   const setMonitorOpen = useMonitor((s) => s.setOpen);
+  // P4 命令系统：命令面板（底部区，与文件/监控互斥）+ 快捷命令抽屉（右侧浮层，独立）
+  const commandsOpen = useCommands((s) => s.open);
+  const setCommandsOpen = useCommands((s) => s.setOpen);
+  const quickOpen = useCommands((s) => s.quickOpen);
+  const setQuickOpen = useCommands((s) => s.setQuickOpen);
   const pingSync = usePing((s) => s.sync);
 
   useEffect(() => {
@@ -161,6 +169,7 @@ export default function App() {
             onClick={() => {
               setFilesOpen(!filesOpen);
               if (!filesOpen) setMonitorOpen(false); // 底部区互斥：文件与监控不同时展开
+              if (!filesOpen) setCommandsOpen(false);
             }}
           >
             文件
@@ -173,9 +182,32 @@ export default function App() {
             onClick={() => {
               setMonitorOpen(!monitorOpen);
               if (!monitorOpen) setFilesOpen(false); // 底部区互斥
+              if (!monitorOpen) setCommandsOpen(false);
             }}
           >
             监控
+          </button>
+          <button
+            className={`tool-btn file-toggle${commandsOpen ? " active" : ""}`}
+            title="切换命令系统面板（批量执行/模板/广播）"
+            aria-pressed={commandsOpen}
+            onClick={() => {
+              setCommandsOpen(!commandsOpen);
+              if (!commandsOpen) {
+                setMonitorOpen(false); // 底部区互斥
+                setFilesOpen(false);
+              }
+            }}
+          >
+            命令
+          </button>
+          <button
+            className={`tool-btn file-toggle${quickOpen ? " active" : ""}`}
+            title="切换快捷命令抽屉（点击填入当前终端）"
+            aria-pressed={quickOpen}
+            onClick={() => setQuickOpen(!quickOpen)}
+          >
+            快捷
           </button>
         </nav>
         {monitorOpen && active ? (
@@ -192,11 +224,19 @@ export default function App() {
             top={workspace}
             bottom={<FileBrowser />}
           />
+        ) : commandsOpen ? (
+          <SplitPane
+            storageKey="rustshell.layout.split"
+            defaultBottom={240}
+            top={workspace}
+            bottom={<CommandPanel />}
+          />
         ) : (
           workspace
         )}
       </div>
       <TransferPanel />
+      <QuickBar />
       <footer className="statusbar">
         <span>
           {info ? `${info.platform}/${info.arch}` : "连接后端…"} · 会话{" "}
@@ -210,7 +250,7 @@ export default function App() {
           </span>
         )}
         {(storeError || error) && <span className="status-err">存储/IPC 异常</span>}
-        <span>P3.3 · PLAN v1.1</span>
+        <span>P4 · PLAN v1.1</span>
       </footer>
     </div>
   );
