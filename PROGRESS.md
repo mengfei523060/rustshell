@@ -28,7 +28,7 @@
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
 | P5 编辑器与传输完善 | ✅ 完成 | 4/4（5.1–5.4 全部完成） |
-| P6 打磨与发布 | 🚧 进行中 | 6/9（6.1 代理、6.2 主题、6.3 设置中心、6.8 日志、6.9 文档 + 兼容模式开关完成；语言 zh/en 延后） |
+| P6 打磨与发布 | 🚧 进行中 | 7/9（6.1 代理、6.2 主题、6.3 设置中心、6.5 打包 .app、6.8 日志、6.9 文档 + 兼容模式开关完成；6.4/6.7 PLAN 延后、6.6 需证书） |
 
 ## 阻塞与风险
 
@@ -54,7 +54,7 @@
   - src-tauri `cargo check --all-targets` 通过（修复：tauri 2.x `app.path().app_log_dir()` 返回 `Result<PathBuf, Error>`，改 match + stderr 回退）
 - ✅ **0.3 后端模块骨架 + tracing**（10:53–11:06）：按 PLAN §2.3 建 21 个模块占位（ipc×8、ssh×3、sftp×3、monitor×3、netdiag×2、store×2）+ state/error/creds/templates/integration；tracing 写应用日志目录。`cargo check --all-targets` 通过 ✅
 - 🚧 **0.4 四区布局 + IPC 往返**（10:53–11:10）：App.tsx 四区骨架（Sidebar│TabBar│工作区│StatusBar）暗色样式；`app_info` command 验证 invoke+serde 往返。运行时验证：vite 已起（:1420，pty-1）；首次 `tauri dev --no-dev-server` 编译通过（26s）但应用 panic——会话沙箱禁写 ~/Library，tracing-appender 创建日志目录失败即 panic。✅ 已修：lib.rs 日志初始化改为 app_log_dir + create_dir_all 链式 Result，失败回退 stderr（日志初始化绝不拖垮应用）。重新启动验证中
-- 🚧 **0.5 CI 工作流**（10:53）：`sources/ci/ci.yml` 三平台矩阵（cargo check + npm build + cargo test）已写；本地 git 已就绪，激活待远端仓库（尚未配置 GitHub remote）
+- 🚧 **0.5 CI 工作流**（10:53；16:34 补集成测试）：`sources/ci/ci.yml` 三平台矩阵（cargo check + npm build + cargo test）+ **integration job**（docker build/run sshd 容器 + nc 就绪等待 + `cargo test --manifest-path sources/tests/Cargo.toml` + 失败容器日志）已写；check job Linux 依赖补 `libdbus-1-dev/pkg-config`（keyring sync-persistent 需要）。**集成测试 crate `sources/tests/`（rustshell-e2e）已完成**（commit 198d903）：russh 0.66/russh-sftp 4.0 与主程序对齐；4 个 e2e 测试（密码认证+exec / 公钥认证+exec / SFTP 写读比对+元数据+删除 / 错误密码拒绝）；`sshd/Dockerfile`（debian slim + testuser：testpass + 烘焙 ed25519 测试公钥，一次性凭据）+ `docker-compose.yml`（127.0.0.1:2222 只绑回环 + /dev/tcp healthcheck）+ README；`cargo check --all-targets` 通过。**本机无 docker 未实跑，CI 首次运行验证**。激活待远端仓库（尚未配置 GitHub remote）
 - 🚧 **0.6 russh spike**（10:53–11:06）
   - 按 russh 0.66.2 真实 API 重写；`cargo check` / `cargo build --release` 通过（二进制 `sources/spike/target/release/russh-spike`；遗留 2 个 `mut` 冗余警告）
   - ✅ **失败路径实测**（11:06，本机 127.0.0.1:22 账号 dream）：连接→算法协商（kex=mlkem768x25519-sha256、key=Ed25519、cipher=chacha20-poly1305@openssh.com、mac=hmac-sha2-512-etm@openssh.com）→握手 57ms→空密码被 sshd 拒绝（`AuthResult::Failure` partial_success=false）→错误输出正确
@@ -335,4 +335,8 @@
   - v3 迁移：`ALTER TABLE sessions ADD COLUMN insecure_compat INTEGER NOT NULL DEFAULT 0`（老会话自动 false）
   - 全链路：`dao::Session/SessionInput += insecure_compat`（COLS/INSERT ?10/UPDATE ?10）→ `ipc::SessionDraft/TestDraft` → `manager.rs` `do_connect` 签名加参 + `connect`/`do_open_sftp`/`test` 三路传参（终端/SFTP 数据连接/探测同一开关）→ 前端 `Session/SessionDraft/TestDraft` 类型 + `ConnectDialog` FormState/emptyForm/fromSession/testDraft/persist + 「兼容模式」复选框
   - ⏳ 真实老服务器协商实测待 B1（CentOS 7 时代）
-- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.5 打包完善（DMG 需沙箱外 hdiutil 权限，.app 已手动构建至根目录）、6.6 签名（需证书）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、端到端实测（B1）
+- ✅ **6.5 打包（.app 产物）**（16:34 重建，含全部 P6 代码；build_app.sh 改 `--bundles app`）
+  - `RustShell.app` 已重建至 rustshell 根目录（11.0 MiB，16:34）——含 6.1 代理/6.2 主题/6.3 设置中心/6.8 日志/兼容模式开关全部代码；v0.1.0、图标齐全
+  - **build_app.sh 改 `--bundles app`**：DMG 需 hdiutil（沙箱内 `hdiutil create failed - 操作不被允许`），CI/沙箱外可改回 `--bundles dmg,app`
+  - ⏳ DMG 格式待沙箱外 hdiutil 权限（或用户终端自行 `hdiutil create`）
+- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.6 签名（需 Developer ID 证书 + notarytool 凭据）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、DMG（沙箱外权限）、端到端实测（B1 测试服务器）
