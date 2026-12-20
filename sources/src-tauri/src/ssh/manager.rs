@@ -11,15 +11,22 @@
 //! 线程模型（§2.2）：钥匙串读取一律 `spawn_blocking`，不阻塞协议 task。
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use russh::keys::PublicKey;
 use serde::Serialize;
+use tauri::{AppHandle, Emitter, Listener, Manager};
+use tokio::sync::mpsc;
 
 use crate::ssh::client::{
     self, Auth, ConnectParams, HostKeyError, HostKeyPolicy, PendingHostKeySink, Session, SshError,
 };
+use crate::ssh::events::{self, SessionEvent};
+use crate::ssh::term_bridge::{self, ChannelWriter, ControlMessage};
 use crate::store::{AuthType, Session as DbSession};
 
 /// 钥匙串读取（§2.2：spawn_blocking，不阻塞协议 task）
@@ -76,6 +83,14 @@ pub struct TestTarget {
     pub auth: Auth,
 }
 
+/// 终端任务控制句柄（open_shell 创建；disconnect/reconnect 消费）
+pub struct TermControls {
+    /// 控制消息发送端（drop = control_loop 退出）
+    pub ctrl_tx: mpsc::Sender<ControlMessage>,
+    /// 取消标志（读循环/控制循环共用）
+    pub cancel: Arc<AtomicBool>,
+}
+
 /// 会话生命周期管理器（tauri managed state，全局单例）。
 #[derive(Default)]
 pub struct SessionManager {
@@ -87,6 +102,12 @@ pub struct SessionManager {
     errors: Mutex<HashMap<String, String>>,
     /// (host, port) → 待确认服务器公钥（AcceptNew 首连暂存；确认/拒绝后移除）
     pending_host_keys: Mutex<HashMap<(String, u16), PublicKey>>,
+    /// Tauri AppHandle（lib.rs setup 注入；用于向前端推送会话事件）
+    app: OnceLock<AppHandle>,
+    /// session_id → 终端控制通道（open_shell 创建；disconnect 时清理）
+    controls: Mutex<HashMap<String, TermControls>>,
+    /// session_id → stdin 事件订阅 id（disconnect 时 unlisten）
+    listeners: Mutex<HashMap<String, tauri::EventId>>,
 }
 
 impl SessionManager {
@@ -117,6 +138,79 @@ impl SessionManager {
 
     fn set_state(&self, session_id: &str, state: ConnState) {
         self.states.lock().unwrap().insert(session_id.to_string(), state);
+    }
+
+    // ---- 事件推送与终端控制（P1.5） ----
+
+    /// 注入 AppHandle（lib.rs setup 中 app.manage 前调用）。
+    pub fn attach_app(&self, app: AppHandle) {
+        let _ = self.app.set(app);
+    }
+
+    /// 推送状态事件到前端（未注入 AppHandle 时空操作，如单元测试）。
+    fn emit_status(&self, session_id: &str, status: &str) {
+        if let Some(app) = self.app.get() {
+            let _ = app.emit(
+                &events::SessionEvent::emit_name(session_id),
+                SessionEvent::Status {
+                    status: status.to_string(),
+                },
+            );
+        }
+    }
+
+    /// 订阅前端 stdin 事件（term_open 调用；幂等：先退订旧订阅）。
+    pub fn register_stdin_listener(&self, app: &AppHandle, session_id: &str) {
+        self.unlisten_stdin(app, session_id);
+        let name = events::stdin_event_name(session_id);
+        let app2 = app.clone();
+        let sid = session_id.to_string();
+        let id = app.listen(&name, move |ev| {
+            // 载荷为 JSON（StdinEvent）；解析失败忽略（前端协议错误不致命）
+            let Ok(se) = serde_json::from_str::<events::StdinEvent>(ev.payload()) else {
+                return;
+            };
+            if let Some(mgr) = app2.try_state::<SessionManager>() {
+                mgr.push_stdin(&sid, se.data);
+            }
+        });
+        self.listeners.lock().unwrap().insert(session_id.to_string(), id);
+    }
+
+    /// 退订 stdin 事件（disconnect 时调用）。
+    fn unlisten_stdin(&self, app: &AppHandle, session_id: &str) {
+        if let Some(id) = self.listeners.lock().unwrap().remove(session_id) {
+            app.unlisten(id);
+        }
+    }
+
+    /// 前端输入 → 控制通道（主路径是 stdin 事件；term_write 命令为兜底）。
+    pub fn push_stdin(&self, session_id: &str, data: Vec<u8>) -> bool {
+        self.controls
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|tc| tc.ctrl_tx.try_send(ControlMessage::Stdin(data)).is_ok())
+            .unwrap_or(false)
+    }
+
+    /// 前端 resize → 控制通道。
+    pub fn push_resize(&self, session_id: &str, cols: u32, rows: u32, pix_w: u32, pix_h: u32) -> bool {
+        self.controls
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|tc| tc.ctrl_tx.try_send(ControlMessage::Resize { cols, rows, pix_w, pix_h }).is_ok())
+            .unwrap_or(false)
+    }
+
+    /// 停止终端任务（cancel + Close + drop 控制发送端）；幂等。
+    fn stop_terminal(&self, session_id: &str) {
+        if let Some(tc) = self.controls.lock().unwrap().remove(session_id) {
+            tc.cancel.store(true, Ordering::Release);
+            let _ = tc.ctrl_tx.try_send(ControlMessage::Close);
+            // ctrl_tx drop 后 control_loop 的 rx.recv() 返回 None → 任务退出
+        }
     }
 
     // ---- 认证组装（PLAN §3.2：密码只从钥匙串/草稿注入，绝不回前端） ----
@@ -190,15 +284,29 @@ impl SessionManager {
         .await
     }
 
-    /// 用户关闭 → `Closed`（§2.1）；幂等。底层句柄 drop 即断开 TCP。
+    /// 用户关闭 → 停终端任务 + 优雅断开 SSH → `Closed`（§2.1）；幂等。
     pub async fn disconnect(&self, session_id: &str) {
-        self.sessions.lock().unwrap().remove(session_id);
+        self.stop_terminal(session_id);
+        if let Some(app) = self.app.get().cloned() {
+            self.unlisten_stdin(&app, session_id);
+        }
+        // 先绑定再 await：MutexGuard 不能跨 await 点（否则 future 非 Send）
+        let session = self.sessions.lock().unwrap().remove(session_id);
+        if let Some(session) = session {
+            // 优雅断开（ByApplication）；失败忽略（对端可能已消失）
+            let _ = session
+                .handle
+                .disconnect(russh::Disconnect::ByApplication, "rustshell: closed by user", "en")
+                .await;
+        }
         self.set_state(session_id, ConnState::Closed);
+        self.emit_status(session_id, "closed");
     }
 
     /// 手动重连：清理旧句柄 → `Reconnecting{1}` → 走 connect 流程。
     /// 指数退避自动重连（§2.1，上限 5 次）在 P1.6 接线读循环后实现。
     pub async fn reconnect(&self, session: &DbSession) -> Result<(), SshError> {
+        self.stop_terminal(&session.id);
         self.sessions.lock().unwrap().remove(&session.id);
         self.set_state(&session.id, ConnState::Reconnecting { attempt: 1 });
         self.connect(session).await
@@ -285,6 +393,7 @@ impl SessionManager {
         auth: Auth,
     ) -> Result<(), SshError> {
         self.set_state(&session_id, ConnState::Connecting);
+        self.emit_status(&session_id, "connecting");
         let pending: PendingHostKeySink = Arc::new(Mutex::new(None));
         let params = ConnectParams {
             host: host.to_string(),
@@ -299,9 +408,21 @@ impl SessionManager {
         };
         match client::connect(params).await {
             Ok(session) => {
-                self.sessions.lock().unwrap().insert(session_id.clone(), session);
                 self.errors.lock().unwrap().remove(&session_id);
-                self.set_state(&session_id, ConnState::Authenticated);
+                // P1.5：认证成功后立即打开 shell 通道（终端常驻，§2.1）
+                if let Err(e) = self.open_shell(&session_id, &session).await {
+                    let message = e.to_string();
+                    self.errors
+                        .lock()
+                        .unwrap()
+                        .insert(session_id.clone(), message.clone());
+                    self.set_state(&session_id, ConnState::Error { message });
+                    self.emit_status(&session_id, "error");
+                    return Err(e);
+                }
+                self.sessions.lock().unwrap().insert(session_id.clone(), session);
+                self.set_state(&session_id, ConnState::Ready);
+                self.emit_status(&session_id, "ready");
                 Ok(())
             }
             Err(e) => {
@@ -319,9 +440,70 @@ impl SessionManager {
                     .unwrap()
                     .insert(session_id.clone(), message.clone());
                 self.set_state(&session_id, ConnState::Error { message });
+                self.emit_status(&session_id, "error");
                 Err(e)
             }
         }
+    }
+
+    /// 打开 shell 通道并启动终端三件套（P1.5，PLAN §2.5）：
+    /// 读循环（通道 → carry → 聚合 → 有界队列）+ 事件转发器（队列 → 前端 emit）+
+    /// 控制循环（前端 stdin/resize/close → 通道写端）。
+    async fn open_shell(&self, session_id: &str, session: &Session) -> Result<(), SshError> {
+        let channel = session
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|e| SshError::Other(format!("打开通道失败：{e}")))?;
+        // PTY 请求（xterm-256color，初始 80x24；前端打开后立即 resize 同步真实尺寸）
+        channel
+            .request_pty(true, "xterm-256color", 80, 24, 0, 0, &[])
+            .await
+            .map_err(|e| SshError::Other(format!("PTY 请求失败：{e}")))?;
+        channel
+            .request_shell(true)
+            .await
+            .map_err(|e| SshError::Other(format!("Shell 请求失败：{e}")))?;
+        let (read_half, write_half) = channel.split();
+
+        // 读循环：own read_half（make_reader 借用之）；EOF/cancel 后 flush 尾部退出
+        let (ev_tx, mut ev_rx) = mpsc::channel::<SessionEvent>(term_bridge::QUEUE_CAPACITY);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_read = cancel.clone();
+        tokio::spawn(async move {
+            let mut read_half = read_half;
+            let reader = read_half.make_reader();
+            term_bridge::read_loop(reader, ev_tx, cancel_read).await;
+        });
+
+        // 事件转发器：队列 → 前端 emit；读循环结束后队列排空自然退出
+        // （单消费者，保证 Output/Exit 顺序）
+        let app_emit = self.app.get().cloned();
+        let sid_emit = session_id.to_string();
+        tokio::spawn(async move {
+            let name = events::SessionEvent::emit_name(&sid_emit);
+            while let Some(ev) = ev_rx.recv().await {
+                if let Some(app) = &app_emit {
+                    let _ = app.emit(&name, ev);
+                }
+            }
+            // 读循环结束（EOF/错误/cancel）：通知前端终端退出
+            if let Some(app) = &app_emit {
+                let _ = app.emit(&name, SessionEvent::Exit { status: None });
+            }
+        });
+
+        // 控制循环：前端 stdin/resize/close → 通道写端
+        let (ctrl_tx, ctrl_rx) = mpsc::channel::<ControlMessage>(term_bridge::CONTROL_QUEUE_CAPACITY);
+        let cancel_ctrl = cancel.clone();
+        tokio::spawn(async move {
+            term_bridge::control_loop(RusshChannelWriter(write_half), ctrl_rx, cancel_ctrl).await;
+        });
+        self.controls
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), TermControls { ctrl_tx, cancel });
+        Ok(())
     }
 
     // ---- 指纹确认（PLAN §3.2：用户接受后才写 known_hosts） ----
@@ -370,6 +552,21 @@ impl SessionManager {
             fingerprint: Some(client::fingerprint_of(&key)),
             algorithm: Some(key.algorithm().to_string()),
         })
+    }
+}
+
+/// russh 通道写端 → term_bridge::ChannelWriter（P1.5）
+struct RusshChannelWriter(russh::ChannelWriteHalf<russh::client::Msg>);
+
+impl ChannelWriter for RusshChannelWriter {
+    fn write_stdin(&mut self, data: Vec<u8>) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move { self.0.data_bytes(data).await.map_err(|e| e.to_string()) })
+    }
+    fn resize(&mut self, cols: u32, rows: u32, pix_w: u32, pix_h: u32) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move { self.0.window_change(cols, rows, pix_w, pix_h).await.map_err(|e| e.to_string()) })
+    }
+    fn close(&mut self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move { self.0.close().await.map_err(|e| e.to_string()) })
     }
 }
 
@@ -432,5 +629,19 @@ mod tests {
         assert_eq!(m.state("never-connected"), ConnState::Closed);
         m.disconnect("never-connected").await;
         assert_eq!(m.state("never-connected"), ConnState::Closed);
+    }
+
+    #[test]
+    fn push_without_controls_returns_false() {
+        let m = SessionManager::default();
+        assert!(!m.push_stdin("s1", vec![1]));
+        assert!(!m.push_resize("s1", 80, 24, 0, 0));
+    }
+
+    #[test]
+    fn stop_terminal_is_idempotent() {
+        let m = SessionManager::default();
+        m.stop_terminal("never");
+        m.stop_terminal("never");
     }
 }

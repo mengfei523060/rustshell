@@ -99,6 +99,25 @@
   - 🔧 修复记录：`russh::Preferred` 在 crate 根不在 client 模块；`TRIPLE_DES_CBC` 被 `cipher-3des` feature 门控（默认不可用→从兼容列表移除）；闭包内 `.await` → 模块级 `async fn keyring_get`；`do_connect` 返回 Session 被 move → 改 `Result<(),SshError>`；**ssh-key 0.7.1 `PublicKey` PartialEq 派生含 comment**——known_hosts 解析只取 base64 注释必丢，测试密钥带注释会假报 KeyChanged（生产无此问题：服务器推送与记录均无注释）
   - ⏳ 待办：① 真实服务器 test_connection 成功/失败路径实测（等用户提供测试服务器，阻塞项 B1）；② 前端指纹确认框 UI 接线（confirm/reject IPC 已就绪）；③ ConnectDialog「连接」按钮 → connect_session 全链路（P1.5 term_bridge 完成后联调）
 
+- ✅ **1.5 term_bridge（PTY/读循环/UTF-8 carry/聚合）**（12:10–12:38，代码完成+35/35 单测通过零警告；运行时待 P1.6 前端联调）
+  - `sources/src-tauri/src/ssh/term_bridge.rs`（整体重写，旧版有致命 bug）：旧版 `buf.extend_from_within(0..n)` 对空 buf 不追加任何数据（BytesMut 该方法是从自身内部复制）→ 读循环丢光全部输出，且双 DrainSignal、无意义断言 `|| true`——已删除重写
+    - 新版：`Utf8Carry` 跨 chunk UTF-8 安全拼接（`from_utf8` 全量校验；Err 时 `valid_up_to` 前缀先出；`seq_len` 按首字节判序列长——**0xC2..=0xDF/0xF0..=0xF4 才合法**，0xC0/0xC1 过度编码与 0xF5–0xF7 越界均非法→FFFD 兜底；截断序列留待下一 chunk；carry≥8B 兜底防内存膨胀）；`read_loop` 10ms/4KB 双阈值聚合（窗口到期或满 4KB 即 flush），有界队列 64 + `try_send` Full 时 2ms 轮询背压（取消安全：`ChannelRx::poll_read` 先拷贝剩余存 buffer）；`ControlMessage{Stdin/Resize/Close}` 控制循环按序应用
+  - `sources/src-tauri/src/ssh/manager.rs`（接线）：`open_shell` = channel_open_session → request_pty("xterm-256color",80,24) → request_shell → split → 三任务（读任务/事件转发任务 ev→emit `rustshell://session/<id>`/控制任务）；stdin 主路径 = Tauri 事件 `rustshell://stdin/<id>`（`register_stdin_listener`，先 unlisten 旧的）；`emit_status` 推 connecting/ready/error/closed；`disconnect` 优雅断开（ByApplication）
+  - `sources/src-tauri/src/ipc/terminal.rs`：`term_open`（幂等：未连接则 connect + 订阅 stdin 事件）/`term_write`（兜底）/`term_resize`（PTY window-change）/`term_close`（停任务+断开+退订，幂等）；lib.rs 注册
+  - ✅ **`cargo test --lib` 35/35 通过、零警告**（term_bridge 6：carry 分割/非法字节/聚合 flush/跨 chunk 多字节/取消/控制序；manager 7：状态机/Error 记录/pending/confirm/disconnect 幂等/push 无 controls 返回 false/stop 幂等）
+  - 🔧 修复记录（rustc 精确报错）：① `AsyncRead::read` 需 `use tokio::io::AsyncReadExt`；② `listen/unlisten` 在 **`tauri::Listener`** trait、`try_state` 在 **`Manager`** trait（都要导入）；③ trait 返回 `Pin<Box<dyn Future>>` 必须 `Box::pin`（Box::new 报 E0308）；④ **MutexGuard 不能跨 await**（`if let Some(x) = map.lock()...` 临时 guard 跨 await → future 非 Send，E0599；先绑定再 await）；⑤ `push_str(&[u8])` 须先 `from_utf8`；⑥ 测试抓出真 bug：`seq_len` 误把 0xF5–0xF7/0xC0–0xC1 当合法首字节 → carry 死等 → 修正为 0xC2..=0xDF/0xF0..=0xF4
+  - ⚠️ 沙箱注意：`cargo` 须带 `CARGO_HOME=/Users/dream/ai/shell/.cargo`；测试在沙箱内跑（钥匙串写入用例自动跳过）
+
+- 🚧 **1.6 前端 TerminalView（xterm + FitAddon + 主题）**（12:39–，代码完成，运行时验证中）
+  - `sources/web/src/lib/bridge.ts`：事件名/载荷类型与后端 `ssh/events.rs` 一一对应（`rustshell://session/<id>` 带 type 标签 Output/Status/Exit；`rustshell://stdin/<id>` 载荷 `{data: number[]}`；STATUS_TEXT 中文文案）
+  - `sources/web/src/stores/terminals.ts`：标签 zustand store（openTab 幂等激活/closeTab 先切焦点再 term_close/setStatus/setCwd）
+  - `sources/web/src/components/terminal/TerminalView.tsx`：xterm.js 实例（scrollback 20000、Catppuccin Mocha 主题与 CSS 变量联动）+ FitAddon（ResizeObserver → fit → onResize → term_resize IPC）；onData → TextEncoder → stdin 事件；OSC 7 → 标签 cwd（P2 FileBrowser 联动）；卸载只解绑/销毁实例**不断开**（保活语义 P1.7 完善），关标签才 term_close
+  - `App.tsx`：TabBar 渲染标签（状态点 connecting/ready/error/closed + × 关闭）；工作区有激活标签时渲染 TerminalView，否则欢迎页；状态栏显示当前会话连接状态 + cwd
+  - `SessionTree.tsx`：双击会话 = 打开终端标签（原双击编辑改为右键「编辑…」；右键新增「打开终端」）
+  - `styles.css`：terminal-wrap/terminal-host/错误条/标签状态点/状态栏连接色；`.workspace-term` 去内边距让 xterm 占满
+  - ✅ `tsc --noEmit` + `npm run build` 通过（498 KB js / gzip 138 KB，xterm+monaco+echarts 全量打包——P5 做 Monaco 懒加载）
+  - ⏳ 待办：tauri dev 运行时验证（窗口/标签/终端渲染）；真实 SSH 会话端到端（阻塞 B1 等测试服务器）
+
 #### P2–P6
 
 ⬜ 全部未开始。步骤清单见 PLAN.md §5（P2 2.1–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

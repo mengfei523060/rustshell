@@ -103,7 +103,10 @@ pub fn run() {
             }
             // P1.4：会话连接管理器（全局单例；即使 DB 初始化失败也可用，
             // 连接命令会在 DB 查询处正常报错）
-            app.manage(ssh::manager::SessionManager::default());
+            // P1.5：注入 AppHandle 供会话事件推送（rustshell://session/<id>）
+            let mgr = ssh::manager::SessionManager::default();
+            mgr.attach_app(app.handle().clone());
+            app.manage(mgr);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -128,7 +131,12 @@ pub fn run() {
             ipc::sessions::reconnect_session,
             ipc::sessions::conn_states,
             ipc::sessions::confirm_host_key,
-            ipc::sessions::reject_host_key
+            ipc::sessions::reject_host_key,
+            // P1.5 终端（PLAN §2.5）
+            ipc::terminal::term_open,
+            ipc::terminal::term_write,
+            ipc::terminal::term_resize,
+            ipc::terminal::term_close
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

@@ -1,12 +1,13 @@
 // 会话树（P1.2，PLAN §5 步骤 1.2）：树/文件夹分组、右键 CRUD、拖拽排序。
 // 交互约定：
-// - 双击会话 = 编辑；双击分组 = 折叠/展开
-// - 右键：空白处（新建会话/新建分组）、分组（新建会话/重命名/删除）、会话（编辑/删除）
+// - 双击会话 = 打开终端标签（P1.6）；双击分组 = 折叠/展开
+// - 右键：空白处（新建会话/新建分组）、分组（新建会话/重命名/删除）、会话（打开终端/编辑/删除）
 // - 拖拽：会话 → 分组头（移入分组）；会话 → 会话（排序 + 移入目标分组）；分组 → 分组（排序）
 // - 注意：WKWebView 不支持 window.prompt，重命名用内联模态框
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "../../ipc/client";
 import { useSessions } from "../../stores/sessions";
+import { useTerminals } from "../../stores/terminals";
 import ConnectDialog from "./ConnectDialog";
 
 type MenuTarget =
@@ -38,6 +39,7 @@ function loadCollapsed(): Set<string> {
 export default function SessionTree() {
   const { sessions, groups, loading, error, load, removeSession, removeGroup, reorder, reorderGroups, saveSession, saveGroup } =
     useSessions();
+  const openTab = useTerminals((s) => s.openTab);
   const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
@@ -100,7 +102,8 @@ export default function SessionTree() {
     if (t.kind === "session") {
       const s = sessions.find((x) => x.id === t.id);
       if (!s) return;
-      if (action === "edit") setDialog({ mode: "edit", session: s });
+      if (action === "open-terminal") openTab(s.id, s.name);
+      else if (action === "edit") setDialog({ mode: "edit", session: s });
       else if (action === "delete") {
         if (window.confirm(`删除会话「${s.name}」？（钥匙串条目 P1.3 起同步清理）`)) {
           await removeSession(s.id);
@@ -238,7 +241,7 @@ export default function SessionTree() {
       onDragEnd={onDragEnd}
       onDragOver={(e) => allowDrop(e, s.id)}
       onDrop={(e) => dropOnSession(e, s.id)}
-      onDoubleClick={() => setDialog({ mode: "edit", session: s })}
+      onDoubleClick={() => openTab(s.id, s.name)}
       onContextMenu={(e) => openMenu(e, { kind: "session", id: s.id })}
       title={`${s.userName}@${s.host}:${s.port}`}
     >
@@ -346,6 +349,9 @@ export default function SessionTree() {
           )}
           {menu.target.kind === "session" && (
             <>
+              <div className="ctx-item" onClick={() => onMenuItem("open-terminal")}>
+                打开终端
+              </div>
               <div className="ctx-item" onClick={() => onMenuItem("edit")}>
                 编辑…
               </div>

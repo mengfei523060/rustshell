@@ -441,3 +441,113 @@ body {
 .status-err {
   color: var(--err);
 }
+
+/* ---- P1.6 终端视图 ---- */
+
+/* 终端激活时工作区去掉内边距/滚动，让 xterm 占满 */
+.workspace.workspace-term {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.terminal-wrap {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 0 4px;
+}
+
+.terminal-error {
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--err);
+  color: var(--err);
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.terminal-error-hint {
+  color: var(--fg-dim);
+  margin-left: 8px;
+}
+
+/* 标签：状态点 + 关闭按钮 */
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+}
+
+.tab-close {
+  background: none;
+  border: none;
+  color: var(--fg-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+  border-radius: 4px;
+}
+
+.tab-close:hover {
+  color: var(--fg);
+  background: var(--border);
+}
+
+.tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--fg-dim);
+}
+
+.dot-connecting {
+  background: var(--accent);
+}
+
+.dot-ready {
+  background: var(--ok);
+}
+
+.dot-error {
+  background: var(--err);
+}
+
+.dot-closed {
+  background: var(--fg-dim);
+}
+
+/* 状态栏连接状态 */
+.status-conn {
+  margin-right: 12px;
+}
+
+.conn-connecting {
+  color: var(--accent);
+}
+
+.conn-ready {
+  color: var(--ok);
+}
+
+.conn-error {
+  color: var(--err);
+}
+
+.conn-closed {
+  color: var(--fg-dim);
+}
+
+/* xterm 容器内文本可选中（终端内容需要复制）；高度交给 FitAddon 测量 */
+.terminal-host .xterm {
+  user-select: text;
+}

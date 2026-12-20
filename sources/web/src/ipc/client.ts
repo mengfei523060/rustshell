@@ -72,3 +72,16 @@ export const clearCredential = (sessionId: string) =>
   invoke<void>("clear_credential", { sessionId });
 export const hasCredential = (sessionId: string) =>
   invoke<boolean>("has_credential", { sessionId });
+
+// ---- P1.5 终端 ----
+// 输入主路径是 `rustshell://stdin/<id>` 事件（见 lib/bridge.ts）；
+// term_write 为兜底。term_open 幂等（已连接只补订阅）。
+
+export const termOpen = (sessionId: string) =>
+  invoke<void>("term_open", { sessionId });
+export const termWrite = (sessionId: string, data: number[]) =>
+  invoke<void>("term_write", { sessionId, data });
+export const termResize = (sessionId: string, cols: number, rows: number) =>
+  invoke<void>("term_resize", { sessionId, cols, rows });
+export const termClose = (sessionId: string) =>
+  invoke<void>("term_close", { sessionId });
