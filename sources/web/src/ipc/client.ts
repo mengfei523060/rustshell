@@ -1,6 +1,6 @@
 // IPC 类型化封装（PLAN §2.5）：与后端 command 一一对应。
 // P0：app_info；P1.2：会话树 CRUD；P1.3：凭据；P1.4：连接核心；P1.5：终端。
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, Channel } from "@tauri-apps/api/core";
 
 export interface AppInfo {
   name: string;
@@ -262,3 +262,94 @@ export const integrationInstall = (id: string, shell?: string) =>
 /** 卸载钩子（bash/zsh 移除标记块；fish 删除专用文件） */
 export const integrationUninstall = (id: string, shell?: string) =>
   invoke<IntegrationInfo>("integration_uninstall", { id, shell: shell ?? null });
+
+// ---- P3.1/P3.3 监控（PLAN §2.5：monitor_start 走 Channel<MonitorEvent> 推送）----
+
+/** 内存信息（后端 MemInfo，camelCase） */
+export interface MemInfo {
+  totalKb: number;
+  availableKb: number;
+  swapTotalKb: number;
+  swapFreeKb: number;
+}
+
+/** 网卡速率（差分后，B/s） */
+export interface NicRate {
+  iface: string;
+  rxBps: number;
+  txBps: number;
+}
+
+/** 磁盘 usage（df -P -l 行） */
+export interface DiskUsage {
+  filesystem: string;
+  mount: string;
+  sizeKb: number;
+  usedKb: number;
+  availKb: number;
+  percent: number;
+}
+
+/** 负载（/proc/loadavg） */
+export interface LoadAvg {
+  l1: number;
+  l5: number;
+  l15: number;
+  running: number;
+  total: number;
+}
+
+/** 进程行（ps 回退链解析结果；缺失字段为 null） */
+export interface ProcRow {
+  pid: number;
+  cpu: number | null;
+  mem: number | null;
+  rssKb: number | null;
+  command: string;
+}
+
+/** 端口/连接行（ss/netstat 回退链解析结果） */
+export interface PortRow {
+  proto: string;
+  local: string;
+  state: string;
+  process: string;
+}
+
+/** 一轮采样的前端指标（后端 SampleMetrics；首样本 cpu/net 为 null/空） */
+export interface SampleMetrics {
+  tsMs: number;
+  cpuPercent: number | null;
+  mem: MemInfo | null;
+  memUsedPercent: number | null;
+  netRates: NicRate[];
+  disks: DiskUsage[];
+  load: LoadAvg | null;
+  uptimeSecs: number | null;
+  procs: ProcRow[];
+  ports: PortRow[];
+}
+
+/** 监控事件（后端 MonitorEvent，#[serde(tag = "type")]） */
+export type MonitorEvent =
+  | { type: "Sample"; point: SampleMetrics }
+  | { type: "Status"; status: "sampling" | "stopped" | "error" };
+
+/** 开始（或重启）采样：返回环形缓冲历史快照；后续经 Channel 逐轮推送。 */
+export const monitorStart = (
+  sessionId: string,
+  intervalMs: number | null,
+  onData: Channel<MonitorEvent>,
+) => invoke<SampleMetrics[]>("monitor_start", { sessionId, intervalMs, onData });
+
+/** 停止采样（幂等；标签页不可见时亦调用）。 */
+export const monitorStop = (sessionId: string) =>
+  invoke<void>("monitor_stop", { sessionId });
+
+/** 历史快照（旧 → 新）；面板重开/刷新时回放。 */
+export const monitorHistory = (sessionId: string) =>
+  invoke<SampleMetrics[]>("monitor_history", { sessionId });
+
+/** 清空历史（重置图表）。 */
+export const monitorClear = (sessionId: string) =>
+  invoke<void>("monitor_clear", { sessionId });

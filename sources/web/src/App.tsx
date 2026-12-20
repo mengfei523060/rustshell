@@ -4,12 +4,14 @@ import { appInfo, TRANSFER_EVENT, type AppInfo, type ProgressEvent } from "./ipc
 import SessionTree from "./components/session/SessionTree";
 import TerminalView from "./components/terminal/TerminalView";
 import FileBrowser from "./components/files/FileBrowser";
+import MonitorPanel from "./components/monitor/MonitorPanel";
 import SplitPane from "./components/layout/SplitPane";
 import TransferPanel from "./components/transfers/TransferPanel";
 import { useSessions } from "./stores/sessions";
 import { useTerminals } from "./stores/terminals";
 import { useFiles } from "./stores/files";
 import { useTransfers } from "./stores/transfers";
+import { useMonitor } from "./stores/monitor";
 import { STATUS_TEXT } from "./lib/bridge";
 import "./styles.css";
 
@@ -36,6 +38,8 @@ export default function App() {
   const transfersOpen = useTransfers((s) => s.open);
   const setTransfersOpen = useTransfers((s) => s.setOpen);
   const applyTransferEvent = useTransfers((s) => s.applyEvent);
+  const monitorOpen = useMonitor((s) => s.open);
+  const setMonitorOpen = useMonitor((s) => s.setOpen);
 
   useEffect(() => {
     appInfo()
@@ -146,12 +150,34 @@ export default function App() {
             disabled={!active}
             title="切换文件面板（SFTP）"
             aria-pressed={filesOpen}
-            onClick={() => setFilesOpen(!filesOpen)}
+            onClick={() => {
+              setFilesOpen(!filesOpen);
+              if (!filesOpen) setMonitorOpen(false); // 底部区互斥：文件与监控不同时展开
+            }}
           >
             文件
           </button>
+          <button
+            className={`tool-btn file-toggle${monitorOpen ? " active" : ""}`}
+            disabled={!active}
+            title="切换资源监控面板"
+            aria-pressed={monitorOpen}
+            onClick={() => {
+              setMonitorOpen(!monitorOpen);
+              if (!monitorOpen) setFilesOpen(false); // 底部区互斥
+            }}
+          >
+            监控
+          </button>
         </nav>
-        {filesOpen && active ? (
+        {monitorOpen && active ? (
+          <SplitPane
+            storageKey="rustshell.layout.split"
+            defaultBottom={240}
+            top={workspace}
+            bottom={<MonitorPanel />}
+          />
+        ) : filesOpen && active ? (
           <SplitPane
             storageKey="rustshell.layout.split"
             defaultBottom={240}
@@ -176,7 +202,7 @@ export default function App() {
           </span>
         )}
         {(storeError || error) && <span className="status-err">存储/IPC 异常</span>}
-        <span>P2.7 · PLAN v1.1</span>
+        <span>P3.3 · PLAN v1.1</span>
       </footer>
     </div>
   );

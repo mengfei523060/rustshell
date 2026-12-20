@@ -1067,3 +1067,159 @@ body {
   padding: 0 4px;
   border-radius: 3px;
 }
+
+/* ---- P3.3 资源监控面板 ---- */
+.monitor-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.monitor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.monitor-toolbar .panel-title {
+  margin-bottom: 0;
+}
+
+.mon-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fg-dim);
+  flex-shrink: 0;
+}
+
+.mon-dot.mon-sampling {
+  background: var(--ok);
+  animation: mon-pulse 1.6s ease-in-out infinite;
+}
+
+.mon-dot.mon-error {
+  background: var(--err);
+}
+
+@keyframes mon-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.mon-status {
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.mon-hint {
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.mon-interval {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+.mon-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  padding: 8px 10px;
+  flex-shrink: 0;
+}
+
+.mon-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.mon-card-label {
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-bottom: 2px;
+}
+
+.mon-card-value {
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mon-card-value.mon-ok {
+  color: var(--ok);
+}
+
+.mon-card-value.mon-warn {
+  color: #f9e2af;
+}
+
+.mon-card-value.mon-danger {
+  color: var(--err);
+}
+
+.mon-card-value.mon-net {
+  font-size: 13px;
+}
+
+.mon-card-sub {
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mon-tables {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 8px;
+  padding: 0 10px 10px;
+  flex: 1;
+  min-height: 0;
+}
+
+.mon-table-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mon-table-wrap .panel-title {
+  margin: 4px 0;
+}
+
+.mon-table-wrap .file-table-wrap {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.mon-table {
+  width: 100%;
+}
+
+.mon-none {
+  color: var(--fg-dim);
+  text-align: center;
+  padding: 12px;
+}

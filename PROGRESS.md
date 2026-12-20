@@ -196,4 +196,26 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P3–P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P4–P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+
+## P3 监控与网络诊断
+
+- ✅ **3.2 监控解析器全套**（13:30–13:40，commit 8f8888a）
+  - `src-tauri/src/monitor/parser.rs`（新增）：`==TAG==` 分节解析——CPU（/proc/stat 多行取首行 + 短行无 steal 回退；`cpu_rate` 双字段差分）、内存（/proc/meminfo：MemTotal/MemAvailable/SwapTotal/SwapFree，杂行跳过）、网络（/proc/net/dev 计数 + `nic_rates` 差分 B/s）、磁盘（`df -P -l`，Mounted on 可含空格）、负载（/proc/loadavg）、uptime（"up 2:34"=2h34m 解析，避开 "load average:" 干扰）、进程（ps 回退链 → `ProcRow`）、端口（ss → netstat TCP 7 列/UDP 6 列回退 → `PortRow`）
+  - `SampleMetrics` 汇总结构（tsMs/cpuPercent/mem/memUsedPercent/netRates/disks/load/uptimeSecs/procs/ports，全 camelCase serde）+ `diff_metrics` 差分入口
+  - 测试：19 组 fixture 单测（含 busybox/netstat/老内核回退链、CPU 短行、meminfo 杂行、uptime H:MM、UDP 无状态列）；`cargo test` 75/75
+  - 修复记录：serde derive 逐类型补（嵌套结构需各自 Serialize）、`fnum/fnu64` 闭包返回类型、rss_kb 类型 Option<u64>、netstat UDP 列数、ss 表头可选
+- ✅ **3.1 采样调度 + 3.3 环形缓冲/推送（后端）**（13:40–13:43，commit 945e033）
+  - `src-tauri/src/monitor/sampler.rs`（新增）：`Sampler`{tasks,rings}——每会话一个采样任务（tokio::spawn 周期循环）；数据连接 handle（`manager.monitor_handle()`，复用 open_sftp 懒建立）定时 `exec` §3.4 八节合并命令包（sh -c，body 禁单引号）；首样本=基线（cpu/net 无值）+后续差分；单轮 10s 超时丢弃、连续 3 轮失败熔断（Status error）、>10 活跃会话间隔翻倍；`Channel<MonitorEvent>` 推送（Sample{point}/Status{sampling|stopped|error}）；start 幂等（同会话重启取消旧任务）、finish 自清理
+  - `src-tauri/src/monitor/ring.rs`（新增）：`Ring<T>` 内部可变环形缓冲（Mutex<VecDeque>，cap 1200≈1h@3s，满覆最旧）+ snapshot/tail/clear；6 单测
+  - `src-tauri/src/ssh/manager.rs`：`monitor_handle()`（DataConn.handle 改 `Arc<Handle>`——russh Handle 不可 Clone）；`src-tauri/src/ipc/monitor.rs`（新增）：monitor_start（返回历史快照）/stop/history/clear 四命令；lib.rs 注册 + `Arc<Sampler>` manage
+  - 验证：`cargo test` **86/86**（+ring 6 +sampler 5：两轮固定输出→期望指标/命令包分节完整/降频策略/lifecycle）
+- ✅ **3.3 前端：monitor store + MonitorPanel 基础版 + 可见性自动暂停**（13:44–13:47，代码完成）
+  - `src/ipc/client.ts`：P3 段——SampleMetrics 及嵌套类型 TS 镜像（camelCase）+ `MonitorEvent` 联合 + monitorStart（`Channel<MonitorEvent>` 第三参）/stop/history/clear
+  - `src/stores/monitor.ts`（新增）：zustand——Channel 接线（onmessage 守卫仅消费当前活跃 Channel）+ 1200 点环形镜像（满覆最旧，与后端一致）+ 状态机（idle/sampling/stopped/error）+ 间隔切换（3/5/10s，采样中变更自动重启）+ **visibilitychange 自动暂停/恢复**（隐藏→monitor_stop；恢复可见→自动 start，autoPaused 标记防误触发）
+  - `src/components/monitor/MonitorPanel.tsx`（新增）：工具栏（状态点/采样间隔/暂停/继续/清空）+ 六指标卡（CPU/内存/网络 Σrx·Σtx/负载/运行时间/磁盘最高，85 红 60 黄告警色级）+ 进程 Top8（按 CPU）+ 端口表（前 30）；挂载→start(activeId)、卸载→stop（后端 ring 保留历史，重开回放）
+  - `App.tsx`：tabbar「监控」按钮 + 底部 SplitPane 互斥（文件/监控不同时展开）；状态栏 P3.3
+  - `styles.css`：P3.3 段（.monitor-pane/.mon-cards/.mon-card/.mon-tables 等，采样点呼吸动画）
+  - 验证：`tsc && vite build` 通过 ✅；tauri dev 运行中（pid 4551，13:42 构建含全部 P3 后端；前端经 vite HMR 生效）
+  - ⏳ 待办：运行时验证（连服务器后打开监控面板看实时数据/与 top 交叉核对）待 B1；30 分钟采样内存稳定性（<50MB/会话）同待 B1；ECharts 四联曲线归 3.4
+- ⬜ 3.4 MonitorPanel ECharts 可视化（四联曲线 + 系统信息卡）；3.5 ping/traceroute；3.6 端口连通性检测——未开始。
