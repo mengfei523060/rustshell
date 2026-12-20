@@ -2,6 +2,7 @@
 //! P0 仅在 lib.rs 注册 app_info；下列命令文件按 P1–P6 逐步实现并注册。
 
 pub mod commands;
+pub mod credentials;
 pub mod monitor;
 pub mod netdiag;
 pub mod sessions;

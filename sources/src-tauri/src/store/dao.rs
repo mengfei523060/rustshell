@@ -292,6 +292,8 @@ pub fn reorder_groups(conn: &Connection, ids: &[String]) -> Result<()> {
 
 // ---- settings ----
 
+// P1.6 设置面板接入前暂无调用方（Db::get_setting/set_setting 转发）。
+#[allow(dead_code)]
 pub fn get_setting(conn: &Connection, k: &str) -> Result<Option<String>> {
     let v: Option<String> =
         conn.query_row("SELECT v FROM settings WHERE k = ?1", params![k], |r| r.get(0))
@@ -299,6 +301,7 @@ pub fn get_setting(conn: &Connection, k: &str) -> Result<Option<String>> {
     Ok(v)
 }
 
+#[allow(dead_code)]
 pub fn set_setting(conn: &Connection, k: &str, v: &str) -> Result<()> {
     conn.execute(
         "INSERT INTO settings (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v",

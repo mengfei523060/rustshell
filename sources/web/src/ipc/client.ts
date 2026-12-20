@@ -62,3 +62,13 @@ export const saveGroup = (id: string | null, name: string) =>
 export const deleteGroup = (id: string) => invoke<void>("delete_group", { id });
 export const reorderGroups = (ids: string[]) =>
   invoke<void>("reorder_groups", { ids });
+
+// ---- P1.3 凭据（系统钥匙串）----
+// 密码经 set_credential 一次性写入钥匙串；读取接口只暴露是否存在，密码本体不回传前端。
+
+export const setCredential = (sessionId: string, password: string) =>
+  invoke<void>("set_credential", { sessionId, password });
+export const clearCredential = (sessionId: string) =>
+  invoke<void>("clear_credential", { sessionId });
+export const hasCredential = (sessionId: string) =>
+  invoke<boolean>("has_credential", { sessionId });

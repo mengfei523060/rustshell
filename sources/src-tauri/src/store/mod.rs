@@ -78,11 +78,14 @@ impl Db {
 
     // ---- settings ----
 
+    // P1.6 设置面板接入前暂无调用方。
+    #[allow(dead_code)]
     pub async fn get_setting(&self, k: &str) -> anyhow::Result<Option<String>> {
         let k = k.to_string();
         self.with(move |c| dao::get_setting(c, &k)).await
     }
 
+    #[allow(dead_code)]
     pub async fn set_setting(&self, k: &str, v: &str) -> anyhow::Result<()> {
         let k = k.to_string();
         let v = v.to_string();

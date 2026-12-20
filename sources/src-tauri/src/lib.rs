@@ -113,7 +113,11 @@ pub fn run() {
             ipc::sessions::reorder_sessions,
             ipc::sessions::save_group,
             ipc::sessions::delete_group,
-            ipc::sessions::reorder_groups
+            ipc::sessions::reorder_groups,
+            // P1.3 凭据（钥匙串）
+            ipc::credentials::set_credential,
+            ipc::credentials::clear_credential,
+            ipc::credentials::has_credential
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

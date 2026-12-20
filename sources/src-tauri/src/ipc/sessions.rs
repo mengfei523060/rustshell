@@ -70,7 +70,15 @@ pub async fn save_session(
 
 #[tauri::command]
 pub async fn delete_session(db: State<'_, Db>, id: String) -> Result<(), String> {
-    // TODO(P1.3): 级联删除钥匙串中的密码条目。
+    // P1.3：级联清理钥匙串条目（幂等；失败不阻塞会话删除——孤儿条目可后续手动清理）。
+    if let Err(e) = tokio::task::spawn_blocking({
+        let id = id.clone();
+        move || crate::creds::clear_credential(&id)
+    })
+    .await
+    {
+        tracing::warn!("钥匙串级联清理任务失败（session={id}）：{e}");
+    }
     db.delete_session(&id).await.map_err(err)
 }
 

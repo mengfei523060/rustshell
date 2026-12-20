@@ -81,6 +81,15 @@
   - 🔧 修复：日志初始化在沙箱下仍 panic——`create_dir_all` 对已存在目录返回 Ok 但 `rolling::daily` 创建日志文件被拒即 panic；改为探针文件（OpenOptions append 试探 → 成功才用 rolling appender，失败回退 stderr）
   - ⏳ 待办：用户目视确认窗口（侧栏会话树 + 新建会话 + 右键菜单 + 拖拽）；cua 截图验证因授权超时未做
 
+- ✅ **1.3 keyring 封装（密码只进钥匙串）**（11:23–11:50，代码完成+测试通过，运行时目视验收待用户）
+  - `sources/src-tauri/src/creds.rs`：service="rustshell"、username=session_id 的钥匙串封装——`set_credential`（空密码本地拒绝）/`get_credential`（NoEntry→None）/`has_credential`（只回存在性）/`clear_credential`（幂等）；全同步阻塞，IPC 层 spawn_blocking
+  - ⚠️ **关键教训：keyring 3.6 默认回退内存 mock 后端**——不启用平台 feature 时 macOS/Windows/Linux 全部走 `mock`（密码不落盘、进程退出即失，且"先查不存在→写→读"序列会假失败）。Cargo.toml 必须写 `keyring = { version = "3.6", features = ["apple-native", "windows-native", "linux-native-sync-persistent"] }`；Linux 的 sync-persistent 需 CI 装 libdbus-1-dev（P6 记入）
+  - `sources/src-tauri/src/ipc/credentials.rs`：3 个 IPC 命令 `set_credential`/`clear_credential`/`has_credential`（lib.rs 注册）；`ipc/sessions.rs` delete_session 级联清理钥匙串（失败仅 warn 不阻塞删除）
+  - 前端：`ipc/client.ts` +3 封装；`stores/sessions.ts` saveSession 改返回 `Session|null`（拿后端生成的 id 再写密码）；`ConnectDialog.tsx` 密码字段启用（公钥认证隐藏）、编辑时查存在性提示「已存密码（留空保持不变）」、提交后仅密码非空才 set_credential、写钥匙串失败单独报错（会话已保存）
+  - ✅ 验证：`cargo test --lib` 10/10 通过（含 creds 往返/覆盖/幂等删除/空密码拒绝）；测试带钥匙串可用性预检——沙箱内 securityd 写被拒（EPERM）时自动跳过写入类用例并告警，非沙箱环境跑完整往返（已实测通过：写→读→覆盖→删→重复删）；`tsc` + `vite build` 通过
+  - ⚠️ 沙箱限制：agent 会话沙箱拒绝钥匙串**写**操作（查询可用），故沙箱内启动的 App 实例保存密码会报「钥匙串写入失败」；验收需非沙箱实例（已用提权后台任务启动 `tauri dev --no-dev-server`）
+  - ⏳ 待办：用户验收——新建连接填密码保存 → 「钥匙串访问」搜 rustshell 可见条目 → 重启 App 密码仍在
+
 #### P2–P6
 
 ⬜ 全部未开始。步骤清单见 PLAN.md §5（P2 2.1–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

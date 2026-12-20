@@ -1,7 +1,7 @@
-// 连接向导（P1.2，PLAN §5 步骤 1.2）：主机/端口/用户/认证方式/密钥选择。
-// 密码字段在 P1.3 接入 keyring（set_credential）后启用——当前禁用并提示。
+// 连接向导（P1.2/P1.3，PLAN §5 步骤 1.2/1.3）：主机/端口/用户/认证方式/密钥选择。
+// P1.3：密码只进系统钥匙串（set_credential 一次性写入），绝不落库、绝不回显。
 import { useEffect, useState } from "react";
-import type { AuthType, Session } from "../../ipc/client";
+import { hasCredential, setCredential, type AuthType, type Session } from "../../ipc/client";
 import { useSessions } from "../../stores/sessions";
 
 export interface ConnectDialogProps {
@@ -21,6 +21,8 @@ interface FormState {
   userName: string;
   authType: AuthType;
   keyPath: string;
+  /** 仅存在于本次表单提交；编辑时永不回填（钥匙串密码不回显） */
+  password: string;
 }
 
 const emptyForm = (defaultGroupId?: string | null): FormState => ({
@@ -31,6 +33,7 @@ const emptyForm = (defaultGroupId?: string | null): FormState => ({
   userName: "",
   authType: "password",
   keyPath: "",
+  password: "",
 });
 
 const fromSession = (s: Session): FormState => ({
@@ -41,6 +44,7 @@ const fromSession = (s: Session): FormState => ({
   userName: s.userName,
   authType: s.authType,
   keyPath: s.keyPath ?? "",
+  password: "",
 });
 
 export default function ConnectDialog({
@@ -54,11 +58,19 @@ export default function ConnectDialog({
   const [form, setForm] = useState<FormState>(emptyForm(defaultGroupId));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** 编辑已有会话时：钥匙串里是否已存密码（仅存在性，不回显内容） */
+  const [hasPwd, setHasPwd] = useState(false);
 
   useEffect(() => {
     if (open) {
       setForm(initial ? fromSession(initial) : emptyForm(defaultGroupId));
       setErr(null);
+      setHasPwd(false);
+      if (initial) {
+        hasCredential(initial.id)
+          .then(setHasPwd)
+          .catch(() => setHasPwd(false));
+      }
     }
   }, [open, initial, defaultGroupId]);
 
@@ -79,7 +91,7 @@ export default function ConnectDialog({
 
     setBusy(true);
     setErr(null);
-    const ok = await saveSession({
+    const saved = await saveSession({
       id: initial?.id ?? null,
       name: form.name.trim(),
       groupId: form.groupId || null,
@@ -90,9 +102,23 @@ export default function ConnectDialog({
       keyPath: form.authType === "key" ? form.keyPath.trim() : null,
       proxyJson: initial?.proxyJson ?? null,
     });
+    if (!saved) {
+      setBusy(false);
+      setErr("保存失败，详见状态栏错误信息");
+      return;
+    }
+    // P1.3：密码只进钥匙串。留空 = 保留已存密码（编辑时）；新建时留空则无密码。
+    if (form.password && form.authType !== "key") {
+      try {
+        await setCredential(saved.id, form.password);
+      } catch (e) {
+        setBusy(false);
+        setErr(`会话已保存，但密码写入钥匙串失败：${String(e)}`);
+        return;
+      }
+    }
     setBusy(false);
-    if (ok) onClose();
-    else setErr("保存失败，详见状态栏错误信息");
+    onClose();
   };
 
   return (
@@ -170,14 +196,22 @@ export default function ConnectDialog({
               />
             </label>
           )}
-          <label className="span2">
-            密码
-            <input
-              type="password"
-              disabled
-              placeholder="P1.3 接入系统钥匙串后启用（密码不落库）"
-            />
-          </label>
+          {form.authType !== "key" && (
+            <label className="span2">
+              密码
+              <input
+                type="password"
+                value={form.password}
+                onChange={(e) => set("password", e.target.value)}
+                placeholder={
+                  hasPwd
+                    ? "已存密码（留空保持不变；输入新密码则覆盖）"
+                    : "只存系统钥匙串，不落库、不回显"
+                }
+                autoComplete="new-password"
+              />
+            </label>
+          )}
         </div>
         {err && <div className="form-err">{err}</div>}
         <div className="modal-actions">

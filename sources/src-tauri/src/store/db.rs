@@ -49,6 +49,7 @@ CREATE TABLE settings (
 ];
 
 /// 当前程序支持的迁移版本数（测试与诊断用）。
+#[allow(dead_code)] // P6 诊断/测试接入前暂无调用方。
 pub fn migration_count() -> i64 {
     MIGRATIONS.len() as i64
 }
@@ -106,6 +107,8 @@ impl Db {
     }
 
     /// 内存库（单元测试用）。
+    /// 内存库：单元测试专用（无文件副作用）。
+    #[allow(dead_code)] // 仅 cfg(test) 场景使用；lib 构建下无调用方。
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         init(&conn)?;

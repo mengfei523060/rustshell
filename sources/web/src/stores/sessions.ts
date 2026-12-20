@@ -9,7 +9,8 @@ interface SessionsState {
   loading: boolean;
   error: string | null;
   load: () => Promise<void>;
-  saveSession: (draft: SessionDraft) => Promise<boolean>;
+  /** 返回保存后的会话行（含后端生成的 id），失败返回 null */
+  saveSession: (draft: SessionDraft) => Promise<Session | null>;
   removeSession: (id: string) => Promise<boolean>;
   reorder: (ids: string[]) => Promise<boolean>;
   /** 返回保存后的分组（新建或重命名后的完整行），失败返回 null */
@@ -39,12 +40,12 @@ export const useSessions = create<SessionsState>((set, get) => ({
 
   saveSession: async (draft) => {
     try {
-      await api.saveSession(draft);
+      const s = await api.saveSession(draft);
       await get().load();
-      return true;
+      return s;
     } catch (e) {
       set({ error: String(e) });
-      return false;
+      return null;
     }
   },
 
