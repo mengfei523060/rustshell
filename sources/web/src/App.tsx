@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
-import { appInfo, type AppInfo } from "./ipc/client";
+import { listen } from "@tauri-apps/api/event";
+import { appInfo, TRANSFER_EVENT, type AppInfo, type ProgressEvent } from "./ipc/client";
 import SessionTree from "./components/session/SessionTree";
 import TerminalView from "./components/terminal/TerminalView";
 import FileBrowser from "./components/files/FileBrowser";
+import TransferPanel from "./components/transfers/TransferPanel";
 import { useSessions } from "./stores/sessions";
 import { useTerminals } from "./stores/terminals";
 import { useFiles } from "./stores/files";
+import { useTransfers } from "./stores/transfers";
 import { STATUS_TEXT } from "./lib/bridge";
 import "./styles.css";
 
@@ -23,12 +26,31 @@ export default function App() {
   const filesOpen = useFiles((s) => s.open);
   const setFilesOpen = useFiles((s) => s.setOpen);
   const bindFiles = useFiles((s) => s.bind);
+  const transfersOpen = useTransfers((s) => s.open);
+  const setTransfersOpen = useTransfers((s) => s.setOpen);
+  const applyTransferEvent = useTransfers((s) => s.applyEvent);
 
   useEffect(() => {
     appInfo()
       .then(setInfo)
       .catch((e) => setError(String(e)));
   }, []);
+
+  // 传输进度事件订阅（P2.3）：rustshell://transfer → transfers store 镜像更新
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listen<ProgressEvent>(TRANSFER_EVENT, (e) => applyTransferEvent(e.payload)).then(
+      (f) => {
+        if (disposed) f();
+        else unlisten = f;
+      },
+    );
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [applyTransferEvent]);
 
   // 文件面板绑定当前激活会话（P2.2 懒数据连接；无激活会话则解绑）
   useEffect(() => {
@@ -69,6 +91,14 @@ export default function App() {
             </span>
           ))}
           <span className="grow" />
+          <button
+            className={`tool-btn file-toggle${transfersOpen ? " active" : ""}`}
+            title="传输队列"
+            aria-pressed={transfersOpen}
+            onClick={() => setTransfersOpen(!transfersOpen)}
+          >
+            传输
+          </button>
           <button
             className={`tool-btn file-toggle${filesOpen ? " active" : ""}`}
             disabled={!active}
@@ -111,6 +141,7 @@ export default function App() {
         </section>
         {filesOpen && active && <FileBrowser />}
       </div>
+      <TransferPanel />
       <footer className="statusbar">
         <span>
           {info ? `${info.platform}/${info.arch}` : "连接后端…"} · 会话{" "}
@@ -124,7 +155,7 @@ export default function App() {
           </span>
         )}
         {(storeError || error) && <span className="status-err">存储/IPC 异常</span>}
-        <span>P2.2 · PLAN v1.1</span>
+        <span>P2.3 · PLAN v1.1</span>
       </footer>
     </div>
   );

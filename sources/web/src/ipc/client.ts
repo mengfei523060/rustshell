@@ -186,3 +186,54 @@ export const sftpRemove = (id: string, path: string, isDir: boolean) =>
   invoke<void>("sftp_remove", { id, path, isDir });
 export const sftpRename = (id: string, from: string, to: string) =>
   invoke<void>("sftp_rename", { id, from, to });
+
+// ---- P2.3 传输队列（上传/下载/队列管理）----
+// 进度事件名 rustshell://transfer（与后端 sftp/transfer.rs TRANSFER_EVENT 一致）。
+
+export const TRANSFER_EVENT = "rustshell://transfer";
+
+/** 与后端 TransferTask 对应（serde camelCase） */
+export interface TransferTask {
+  id: string;
+  seq: number;
+  sessionId: string;
+  kind: "Upload" | "Download";
+  /** 上传 = 本地路径；下载 = 远端路径 */
+  src: string;
+  /** 上传 = 远端目标全路径；下载 = 本地目标全路径 */
+  dst: string;
+  totalBytes: number;
+  doneBytes: number;
+  status: "Queued" | "Running" | "Done" | "Failed" | "Cancelled";
+  error: string | null;
+}
+
+/** 与后端 ProgressEvent 对应（kind: progress|done|failed|cancelled） */
+export interface ProgressEvent {
+  taskId: string;
+  kind: "progress" | "done" | "failed" | "cancelled";
+  done: number;
+  total: number;
+  speedBps: number;
+  error: string | null;
+}
+
+/** 下载入队（remote 目录递归展开）→ 任务 id 列表。 */
+export const sftpDownload = (
+  sessionId: string,
+  remote: string,
+  localDir: string,
+) => invoke<string[]>("sftp_download", { sessionId, remote, localDir });
+
+/** 上传入队（localPaths 中目录递归展开）→ 任务 id 列表。 */
+export const sftpUpload = (
+  sessionId: string,
+  localPaths: string[],
+  remoteDir: string,
+) => invoke<string[]>("sftp_upload", { sessionId, localPaths, remoteDir });
+
+export const transferList = () => invoke<TransferTask[]>("transfer_list");
+export const transferCancel = (taskId: string) =>
+  invoke<void>("transfer_cancel", { taskId });
+export const transferRetry = (taskId: string) =>
+  invoke<string[]>("transfer_retry", { taskId });

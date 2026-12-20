@@ -1,13 +1,16 @@
-// 文件面板（P2.2，PLAN §2.5/§5）：路径面包屑 + 目录表格 + 排序 + 右键菜单
-// （重命名/删除）+ 新建文件夹。数据连接由 stores/files.bind 建立（懒）。
-// P2.3 上传/下载、P2.4 目录缓存、P2.5 OSC 7 联动在此组件上追加。
+// 文件面板（P2.2/P2.3，PLAN §2.5/§5）：路径面包屑 + 目录表格 + 排序 + 右键菜单
+// （下载/重命名/删除）+ 新建文件夹 + 上传按钮 + 拖拽上传。数据连接由
+// stores/files.bind 建立（懒）。P2.4 目录缓存、P2.5 OSC 7 联动在此追加。
 import { useEffect, useMemo, useRef, useState } from "react";
+import { open as dialogOpen } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { connStateText, type FileEntry } from "../../ipc/client";
 import {
   sortEntries,
   useFiles,
   type SortKey,
 } from "../../stores/files";
+import { useTransfers } from "../../stores/transfers";
 
 /** 权限位 → rwxrwxrwx 字符串（低 9 位）。 */
 export function formatPerms(p: number | null): string {
@@ -75,6 +78,13 @@ export default function FileBrowser() {
   const [renameValue, setRenameValue] = useState("");
   const [ctx, setCtx] = useState<CtxMenu | null>(null);
   const renameInput = useRef<HTMLInputElement>(null);
+  const sessionId = useFiles((s) => s.sessionId);
+  const download = useTransfers((s) => s.download);
+  const upload = useTransfers((s) => s.upload);
+  const [dragging, setDragging] = useState(false);
+  // cwd 快照（拖拽回调闭包用；避免每次换目录重注册 webview 监听）
+  const cwdRef = useRef(cwd);
+  cwdRef.current = cwd;
 
   const sorted = useMemo(
     () => sortEntries(entries, sortKey, sortAsc),
@@ -121,8 +131,63 @@ export default function FileBrowser() {
     if (value && value !== entry.name) void rename(entry, value);
   };
 
+  // 拖拽上传（P2.3）：Tauri webview 拖拽事件（webview 内 HTML5 dataTransfer 不可用）。
+  // drop 的 paths 为本地绝对路径；目录由后端递归展开。
+  useEffect(() => {
+    if (!sessionId) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void getCurrentWebview()
+      .onDragDropEvent((e) => {
+        const p = e.payload;
+        if (p.type === "enter") setDragging(true);
+        else if (p.type === "leave") setDragging(false);
+        else if (p.type === "drop") {
+          setDragging(false);
+          const dir = cwdRef.current;
+          if (dir && p.paths.length > 0) {
+            void upload(sessionId, p.paths, dir);
+          }
+        }
+      })
+      .then((f) => {
+        if (disposed) f();
+        else unlisten = f;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [sessionId, upload]);
+
+  /** 上传按钮：本地文件多选 → 入队到当前目录。 */
+  const pickUpload = async () => {
+    if (!sessionId || !cwd) return;
+    try {
+      const paths = await dialogOpen({ multiple: true, directory: false });
+      const list = paths === null ? [] : Array.isArray(paths) ? paths : [paths];
+      if (list.length > 0) void upload(sessionId, list, cwd);
+    } catch {
+      /* 用户取消/对话框错误：静默 */
+    }
+  };
+
+  /** 右键下载：选本地目录 → 入队（目录递归展开由后端完成）。 */
+  const pickDownload = async (entry: FileEntry) => {
+    if (!sessionId) return;
+    try {
+      const dir = await dialogOpen({ directory: true });
+      if (typeof dir === "string" && dir) void download(sessionId, entry.path, dir);
+    } catch {
+      /* 用户取消 */
+    }
+  };
+
   return (
-    <div className="file-pane">
+    <div className={`file-pane${dragging ? " drag-over" : ""}`}>
+      {dragging && (
+        <div className="drag-overlay">松开以上传到 {cwd ?? "…"}</div>
+      )}
       <div className="file-toolbar">
         <button
           className="tool-btn"
@@ -169,6 +234,14 @@ export default function FileBrowser() {
         />
         <button className="tool-btn" disabled={loading} onClick={submitNew}>
           新建
+        </button>
+        <button
+          className="tool-btn"
+          disabled={loading || !cwd}
+          onClick={() => void pickUpload()}
+          title="上传文件/文件夹到当前目录"
+        >
+          上传
         </button>
         <button className="tool-btn" disabled={loading} onClick={() => void refresh()} title="刷新">
           ⟳
@@ -259,6 +332,14 @@ export default function FileBrowser() {
           style={{ left: ctx.x, top: ctx.y }}
           onClick={(e) => e.stopPropagation()}
         >
+          <div
+            onClick={() => {
+              void pickDownload(ctx.entry);
+              setCtx(null);
+            }}
+          >
+            下载
+          </div>
           <div
             onClick={() => {
               setRenaming(ctx.entry.path);

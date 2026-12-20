@@ -107,6 +107,8 @@ pub fn run() {
             let mgr = ssh::manager::SessionManager::default();
             mgr.attach_app(app.handle().clone());
             app.manage(mgr);
+            // P2.3：传输队列（Arc 共享给后台 worker；并发上限见 transfer::MAX_CONCURRENT）
+            app.manage(std::sync::Arc::new(sftp::transfer::TransferManager::new()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -148,7 +150,13 @@ pub fn run() {
             ipc::sftp::sftp_stat,
             ipc::sftp::sftp_mkdir,
             ipc::sftp::sftp_remove,
-            ipc::sftp::sftp_rename
+            ipc::sftp::sftp_rename,
+            // P2.3 传输队列（上传/下载/队列管理）
+            ipc::transfer::sftp_download,
+            ipc::transfer::sftp_upload,
+            ipc::transfer::transfer_list,
+            ipc::transfer::transfer_cancel,
+            ipc::transfer::transfer_retry
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

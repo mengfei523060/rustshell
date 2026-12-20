@@ -846,3 +846,147 @@ body {
 .ctx-menu .ctx-danger {
   color: var(--err);
 }
+
+/* ---- P2.3 传输面板 + 拖拽上传 ---- */
+
+.transfer-modal {
+  width: 560px;
+}
+
+.transfer-empty {
+  color: var(--fg-dim);
+  font-size: 13px;
+  margin: 8px 0;
+}
+
+.transfer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.transfer-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.transfer-dir {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  flex: none;
+}
+
+.transfer-dir.up {
+  color: var(--ok);
+  border: 1px solid var(--ok);
+}
+
+.transfer-dir.down {
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
+
+.transfer-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.transfer-name {
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 4px;
+}
+
+.transfer-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.transfer-progress .bar {
+  flex: 1;
+  height: 6px;
+  background: var(--bg-panel);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.transfer-progress .fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 3px;
+  transition: width 0.2s ease;
+}
+
+.transfer-progress .fill-done {
+  background: var(--ok);
+}
+
+.transfer-progress .fill-failed,
+.transfer-progress .fill-cancelled {
+  background: var(--err);
+}
+
+.transfer-meta {
+  font-size: 11px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+
+.tstatus-failed {
+  color: var(--err);
+}
+
+.tstatus-cancelled {
+  color: var(--fg-dim);
+}
+
+.tstatus-done {
+  color: var(--ok);
+}
+
+.transfer-err {
+  color: var(--err);
+}
+
+.transfer-ops {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+/* 拖拽上传遮罩 */
+
+.file-pane.drag-over {
+  position: relative;
+}
+
+.drag-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  border: 2px dashed var(--accent);
+  border-radius: 8px;
+  color: var(--fg);
+  font-size: 13px;
+  pointer-events: none;
+}

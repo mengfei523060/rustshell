@@ -161,4 +161,15 @@
   - ✅ `cargo check` 通过；`tsc --noEmit` + `vite build` 通过（511 KB js / gzip 143 KB）；`cargo test` 40/40
   - ⏳ 待办：真实服务器端到端（列目录/增删改/重命名/非 UTF-8 文件名）待 B1；上传/下载 P2.3；目录缓存 P2.4；OSC 7 cwd 联动 P2.5
 
-- ⬜ 2.3–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.3–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **2.3 传输队列（上传/下载 + 进度事件 + 取消/重试）**（13:05–13:10，代码完成；端到端待 B1）
+  - 架构决策：PLAN §2.5 原定进度走 `Channel`，但项目数据流已统一为 Tauri 事件（`rustshell://session/<id>`）——传输进度改用事件 `rustshell://transfer`（常量 `sftp/transfer.rs::TRANSFER_EVENT`），前端 `listen()` 订阅。偏差已记录
+  - `src-tauri/src/sftp/transfer.rs`（重写占位）：`TransferManager{tasks,cancels,sem(3),seq}`（Mutex<HashMap> + Semaphore，全 tokio 锁避免跨 await 踩坑）；`TransferTask{id,seq,session_id,kind,src,dst,total_bytes,done_bytes,status,error}`（serde camelCase）+ `ProgressEvent{task_id,kind,done,total,speed_bps,error}`；`enqueue_download`（远端目录 `walk_remote` 递归展开每文件一任务，symlink 跳过防环，Box::pin 递归）/`enqueue_upload`（本地目录 std::fs 展开，非常规文件跳过）；worker：`sem.acquire` 等许可→取消检查→`set_running`→async 块 `?` 链（下载：父目录 create_dir_all + `sftp.open` + `File::create` + read/write_all；上传：`remote_parent`+`ensure_remote_dir` 逐级 try_exists/create_dir + `sftp.create` + 本地读远端写）；32KiB chunk、100ms 节流 emit、chunk 边界查 cancel；失败/取消保留半截文件（P5 断点续传基础，覆盖写语义注释）；`settle` 收尾（终态+事件+清标记）
+  - `src-tauri/src/ipc/transfer.rs`（原占位被替换；ipc/mod.rs 已声明）：`ensure_sftp`（复用/建立数据连接，与 sftp_open 同路径）；5 命令 `sftp_download`/`sftp_upload`（入队返 `Vec<taskId>`，空目录/空参数校验）/`transfer_list`/`transfer_cancel`（false→`[OTHER] 任务不存在或已结束`）/`transfer_retry`（仅 Failed|Cancelled；下载 local_dir=dst.parent()、上传 remote_dir=remote_parent(dst) 反推原参数；重新入队返新 id）；lib.rs：`app.manage(Arc<TransferManager>)` + 注册 5 命令
+  - russh-sftp 4.0 文件 API（本地源码核实）：`SftpSession::open/create/create_dir/try_exists`；`File` impl `AsyncRead`（poll_read 走 ReadState 管道自动管 offset）+ `AsyncWrite`（poll_write 内部按 max_packet_len/服务端 limits 自动分片、write_acks 限流）+ `AsyncSeek` + `close(self)` + Drop 等 ack——worker 只需 read/write_all/flush
+  - 前端：`stores/transfers.ts`（任务镜像 + `applyEvent` 增量更新 + speeds 表 + `formatSpeed`/`baseName`；download/upload 成功即展开面板）；`components/transfers/TransferPanel.tsx`（模态：↑/↓ 方向徽标 + 文件名 + 进度条（Done 绿/Failed/Cancelled 红）+ 百分比/速度/状态 + 取消（进行中）/重试（失败/已取消）+ 清空已结束 + Esc 关闭）；`FileBrowser.tsx`：工具栏「上传」按钮（plugin-dialog `open({multiple:true})`→入队当前目录）+ 右键「下载」（`open({directory:true})`→入队；目录递归展开在后端）+ **拖拽上传**（`getCurrentWebview().onDragDropEvent` enter/leave/drop + `.drag-overlay` 遮罩；webview 内 HTML5 dataTransfer 不可用，必须走 Tauri 事件）；`App.tsx`：`listen(TRANSFER_EVENT)` 全局订阅 + tabbar「传输」按钮 + `<TransferPanel/>`；styles.css P2.3 段（transfer-*/drag-overlay）
+  - 依赖：`@tauri-apps/plugin-dialog ^2.9.0`（JS 侧补装；rust 侧 P0 已有 + capabilities `dialog:default`）
+  - ✅ `cargo check --all-targets` 零警告；`cargo test` 45/45（新增 5：join_remote/join_local/remote_rel/remote_parent/manager 生命周期）；`tsc --noEmit` + `vite build` 通过（527 KB js / gzip 147 KB）
+  - 教训：npm 沙箱下 `~/.npm/_logs` 不可写 → `HOME=<workspace>/.npmhome npm install` 绕过；`mv transfers.rs transfer.rs` 覆盖占位文件（ipc/mod.rs 声明名以占位为准）
+  - ⏳ 待办：真实服务器端到端（上传/下载/目录递归/取消/重试/进度条）待 B1；tauri dev 已重启加载新前端（窗口目视验证）
+
+- ⬜ 2.4–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.4–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::ssh::client::SshError;
 
-fn sftp_err(e: impl std::fmt::Display) -> SshError {
+pub(crate) fn sftp_err(e: impl std::fmt::Display) -> SshError {
     SshError::Other(format!("SFTP 错误：{e}"))
 }
 

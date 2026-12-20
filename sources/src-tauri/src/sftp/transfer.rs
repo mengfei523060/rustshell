@@ -1,1 +1,684 @@
-//! 传输队列（P2/P5 实现）：并发 3、ProgressEvent 进度、断点续传（offset 读写，russh-sftp 4.0 API 待核实）。
+//! 传输队列（P2.3，PLAN §2.5/§5 2.3）：上传/下载任务、并发限制（默认 3）、
+//! 进度事件、取消/重试。
+//!
+//! 进度通道决策：PLAN §2.5 原定 `Channel<ProgressEvent>` 作命令参数；本项目
+//! 终端数据流已采用 Tauri 事件模式（`rustshell://session/<id>`），传输进度
+//! 沿用同一架构——全局事件 `rustshell://transfer`（载荷 [`ProgressEvent`]），
+//! 前端单监听器分发。偏差已记录 PROGRESS.md。
+//!
+//! 目录传输：入队时展开为**每文件一任务**（递归遍历，保留相对目录结构），
+//! 返回 `Vec<taskId>`；总大小在入队时已知（远端 metadata / 本地 stat），
+//! 进度条分母精确。符号链接跳过（防环）。
+//!
+//! 取消：每任务 `Arc<AtomicBool>`，worker 在 chunk 边界检查（32 KiB 粒度，
+//! 取消延迟可忽略）。排队中任务在获得许可后立即取消。
+//! 断点续传：P5（PLAN §5）；当前同名目标覆盖，失败保留半截文件供续传基础。
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use russh_sftp::client::SftpSession;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+use tokio::sync::{Mutex, Semaphore};
+
+use super::ops::sftp_err;
+use crate::ssh::client::SshError;
+
+/// 并发上限（PLAN §5 2.3「并发队列（默认 3）」；P6 设置项可调）。
+pub const MAX_CONCURRENT: usize = 3;
+/// 读写 chunk 大小（32 KiB：SFTP 窗口友好，取消粒度细）。
+const CHUNK: usize = 32 * 1024;
+/// 进度事件节流间隔（每任务）。
+const EMIT_INTERVAL: Duration = Duration::from_millis(100);
+
+/// 传输进度事件名（全局，所有任务共用；载荷带 taskId）。
+pub const TRANSFER_EVENT: &str = "rustshell://transfer";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TransferKind {
+    Upload,
+    Download,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TransferStatus {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// 队列中的传输任务（`transfer_list` 返回；serde camelCase 与前端镜像）。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferTask {
+    pub id: String,
+    /// 入队序号（列表稳定排序用）。
+    pub seq: u64,
+    pub session_id: String,
+    pub kind: TransferKind,
+    /// 上传 = 本地路径；下载 = 远端路径。
+    pub src: String,
+    /// 上传 = 远端目标文件全路径；下载 = 本地目标文件全路径。
+    pub dst: String,
+    pub total_bytes: u64,
+    pub done_bytes: u64,
+    pub status: TransferStatus,
+    pub error: Option<String>,
+}
+
+/// 进度事件 kind（PLAN ProgKind + cancelled 扩展）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProgKind {
+    Progress,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// 进度事件载荷（PLAN §2.5 FrontEvent::Prog 镜像；serde camelCase）。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgressEvent {
+    pub task_id: String,
+    pub kind: ProgKind,
+    pub done: u64,
+    pub total: u64,
+    /// 平均速度（字节/秒，自 Running 起算）。
+    pub speed_bps: u64,
+    pub error: Option<String>,
+}
+
+/// 传输队列管理器（tauri managed state，`Arc<TransferManager>` 共享给 worker）。
+#[derive(Debug)]
+pub struct TransferManager {
+    tasks: Mutex<HashMap<String, TransferTask>>,
+    /// 取消标记（任务终态后移除）。
+    cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// 并发许可（默认 3）。
+    sem: Semaphore,
+    seq: AtomicU64,
+}
+
+impl TransferManager {
+    pub fn new() -> Self {
+        Self {
+            tasks: Mutex::new(HashMap::new()),
+            cancels: Mutex::new(HashMap::new()),
+            sem: Semaphore::new(MAX_CONCURRENT),
+            seq: AtomicU64::new(0),
+        }
+    }
+
+    /// 全部任务（按入队序号升序；前端传输面板数据源）。
+    pub async fn list(&self) -> Vec<TransferTask> {
+        let map = self.tasks.lock().await;
+        let mut v: Vec<TransferTask> = map.values().cloned().collect();
+        v.sort_by_key(|t| t.seq);
+        v
+    }
+
+    /// 取单任务（重试命令用）。
+    pub async fn get(&self, id: &str) -> Option<TransferTask> {
+        self.tasks.lock().await.get(id).cloned()
+    }
+
+    /// 取消：置标记（worker 在 chunk 边界/获许可时检查）。任务不存在 → false。
+    pub async fn cancel(&self, id: &str) -> bool {
+        let cancels = self.cancels.lock().await;
+        match cancels.get(id) {
+            Some(flag) => {
+                flag.store(true, Ordering::SeqCst);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 登记新任务（Queued）并返回带 seq 的副本；同时注册取消标记。
+    async fn register(&self, session_id: String, kind: TransferKind, src: String, dst: String, total: u64) -> TransferTask {
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let task = TransferTask {
+            id: uuid::Uuid::new_v4().to_string(),
+            seq,
+            session_id,
+            kind,
+            src,
+            dst,
+            total_bytes: total,
+            done_bytes: 0,
+            status: TransferStatus::Queued,
+            error: None,
+        };
+        self.tasks
+            .lock()
+            .await
+            .insert(task.id.clone(), task.clone());
+        self.cancels
+            .lock()
+            .await
+            .insert(task.id.clone(), Arc::new(AtomicBool::new(false)));
+        task
+    }
+
+    /// 任务进入 Running（worker 获得并发许可后）。
+    async fn set_running(&self, id: &str) {
+        let mut map = self.tasks.lock().await;
+        if let Some(t) = map.get_mut(id) {
+            t.status = TransferStatus::Running;
+        }
+    }
+
+    /// 更新已传输字节数（worker 每 chunk 调用；不发光事件——节流由 worker 控制）。
+    async fn set_done(&self, id: &str, done: u64) {
+        let mut map = self.tasks.lock().await;
+        if let Some(t) = map.get_mut(id) {
+            t.done_bytes = done;
+        }
+    }
+
+    /// 终态写入 + 事件发射 + 清理取消标记。
+    async fn finish(&self, app: &AppHandle, id: &str, status: TransferStatus, error: Option<String>) {
+        let (done, total, task_id) = {
+            let mut map = self.tasks.lock().await;
+            let t = map.get_mut(id);
+            match t {
+                None => return,
+                Some(t) => {
+                    t.status = status;
+                    t.error = error.clone();
+                    (t.done_bytes, t.total_bytes, t.id.clone())
+                }
+            }
+        };
+        self.cancels.lock().await.remove(id);
+        let kind = match status {
+            TransferStatus::Done => ProgKind::Done,
+            TransferStatus::Failed => ProgKind::Failed,
+            TransferStatus::Cancelled => ProgKind::Cancelled,
+            _ => return, // 非终态不发射
+        };
+        let _ = app.emit(
+            TRANSFER_EVENT,
+            ProgressEvent {
+                task_id,
+                kind,
+                done,
+                total,
+                speed_bps: 0,
+                error,
+            },
+        );
+    }
+}
+
+/// 进度事件发射（worker 节流后调用；自由函数，worker 持有局部 done）。
+fn emit_progress(app: &AppHandle, task_id: &str, done: u64, total: u64, speed_bps: u64) {
+    let _ = app.emit(
+        TRANSFER_EVENT,
+        ProgressEvent {
+            task_id: task_id.to_string(),
+            kind: ProgKind::Progress,
+            done,
+            total,
+            speed_bps,
+            error: None,
+        },
+    );
+}
+
+/// 平均速度（字节/秒）：done / 已运行时长。
+fn speed_of(done: u64, start: Instant) -> u64 {
+    let millis = start.elapsed().as_millis().max(1) as u64;
+    done.saturating_mul(1000) / millis
+}
+
+/// worker 结局（区分取消与完成；错误走 Err）。
+enum Outcome {
+    Done,
+    Cancelled,
+}
+
+// ---------------------------------------------------------------------------
+// 入队：目录展开 + worker spawn
+// ---------------------------------------------------------------------------
+
+/// 下载入队：`remote` 为目录时递归展开（每文件一任务），否则单任务。
+/// `sftp` 由调用方保证已建立（ipc 层 open_sftp 后传入）。
+pub async fn enqueue_download(
+    app: &AppHandle,
+    tm: Arc<TransferManager>,
+    session_id: &str,
+    sftp: Arc<SftpSession>,
+    remote: &str,
+    local_dir: &str,
+) -> Result<Vec<String>, SshError> {
+    let meta = sftp.metadata(remote).await.map_err(sftp_err)?;
+    let mut files: Vec<(String /*rel*/, u64 /*size*/)> = Vec::new();
+    if meta.is_dir() {
+        walk_remote(&sftp, remote, "", &mut files).await?;
+    } else {
+        let name = remote
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("download")
+            .to_string();
+        files.push((name, meta.size.unwrap_or(0)));
+    }
+    if files.is_empty() {
+        return Err(SshError::Other(format!(
+            "目录「{remote}」为空，无可下载文件"
+        )));
+    }
+
+    let mut ids = Vec::with_capacity(files.len());
+    for (rel, size) in files {
+        let dst = join_local(local_dir, &rel);
+        let task = tm
+            .register(
+                session_id.to_string(),
+                TransferKind::Download,
+                remote_rel(remote, &rel),
+                dst,
+                size,
+            )
+            .await;
+        let cancel = tm.cancels.lock().await.get(&task.id).cloned().unwrap_or_default();
+        ids.push(task.id.clone());
+        tokio::spawn(run_download(
+            app.clone(),
+            Arc::clone(&tm),
+            task,
+            cancel,
+            Arc::clone(&sftp),
+        ));
+    }
+    Ok(ids)
+}
+
+/// 上传入队：`local_paths` 中目录递归展开；`remote_dir` 为目标目录。
+pub async fn enqueue_upload(
+    app: &AppHandle,
+    tm: Arc<TransferManager>,
+    session_id: &str,
+    sftp: Arc<SftpSession>,
+    local_paths: &[String],
+    remote_dir: &str,
+) -> Result<Vec<String>, SshError> {
+    let mut files: Vec<(PathBuf /*abs*/, String /*rel*/, u64)> = Vec::new();
+    for p in local_paths {
+        let path = Path::new(p);
+        let md = std::fs::metadata(path)
+            .map_err(|e| SshError::Other(format!("本地路径不可读：{p}（{e}）")))?;
+        if md.is_dir() {
+            walk_local(path, path, &mut files)?;
+        } else if md.is_file() {
+            let name = file_name_of(path)?;
+            files.push((path.to_path_buf(), name, md.len()));
+        }
+        // 非常规文件（socket/fifo 等）跳过
+    }
+    if files.is_empty() {
+        return Err(SshError::Other("没有可上传的文件".into()));
+    }
+
+    let mut ids = Vec::with_capacity(files.len());
+    for (abs, rel, size) in files {
+        let dst = join_remote(remote_dir, &rel);
+        let task = tm
+            .register(
+                session_id.to_string(),
+                TransferKind::Upload,
+                abs.to_string_lossy().into_owned(),
+                dst,
+                size,
+            )
+            .await;
+        let cancel = tm.cancels.lock().await.get(&task.id).cloned().unwrap_or_default();
+        ids.push(task.id.clone());
+        tokio::spawn(run_upload(
+            app.clone(),
+            Arc::clone(&tm),
+            task,
+            cancel,
+            Arc::clone(&sftp),
+        ));
+    }
+    Ok(ids)
+}
+
+/// 远端递归遍历（符号链接跳过防环；metadata 取 DirEntry 内嵌属性，少一次往返）。
+async fn walk_remote(
+    sftp: &SftpSession,
+    dir: &str,
+    rel_prefix: &str,
+    out: &mut Vec<(String, u64)>,
+) -> Result<(), SshError> {
+    let entries = sftp.read_dir(dir).await.map_err(sftp_err)?;
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == "." || name == ".." {
+            continue;
+        }
+        let attrs = e.metadata();
+        let rel = join_remote(rel_prefix, &name);
+        if attrs.is_dir() {
+            let child = join_remote(dir, &name);
+            Box::pin(walk_remote(sftp, &child, &rel, out)).await?;
+        } else if attrs.is_symlink() {
+            continue; // 跳过符号链接（防环；跟随策略留 P5 讨论）
+        } else if attrs.is_regular() {
+            out.push((rel, attrs.size.unwrap_or(0)));
+        }
+    }
+    Ok(())
+}
+
+/// 本地递归遍历（std::fs；symlink 跳过）。
+fn walk_local(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(PathBuf, String, u64)>,
+) -> Result<(), SshError> {
+    let rd = std::fs::read_dir(dir)
+        .map_err(|e| SshError::Other(format!("目录不可读：{}（{e}）", dir.display())))?;
+    for entry in rd {
+        let entry =
+            entry.map_err(|e| SshError::Other(format!("目录项读取失败：{e}")))?;
+        let path = entry.path();
+        let ft = entry
+            .file_type()
+            .map_err(|e| SshError::Other(format!("文件类型读取失败：{e}")))?;
+        let rel = path
+            .strip_prefix(root)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+        if ft.is_dir() {
+            walk_local(root, &path, out)?;
+        } else if ft.is_file() {
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            out.push((path, rel, size));
+        }
+    }
+    Ok(())
+}
+
+fn file_name_of(path: &Path) -> Result<String, SshError> {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .ok_or_else(|| SshError::Other(format!("无法解析文件名：{}", path.display())))
+}
+
+/// POSIX 风格拼接（远端路径一律 POSIX；本地拼接用平台分隔符由 join_local 处理）。
+fn join_remote(dir: &str, name: &str) -> String {
+    if dir.is_empty() || dir == "." {
+        return name.to_string();
+    }
+    let base = dir.trim_end_matches('/');
+    format!("{base}/{name}")
+}
+
+/// 本地路径拼接（平台分隔符）。
+fn join_local(dir: &str, rel: &str) -> String {
+    let mut p = PathBuf::from(dir);
+    for part in rel.split('/') {
+        if !part.is_empty() {
+            p.push(part);
+        }
+    }
+    p.to_string_lossy().into_owned()
+}
+
+/// 下载任务的 src：远端目录时 = 目录内相对文件（保留结构展示）；
+/// 单文件时 = 原路径。此处统一为「远端全路径」语义：目录展开后每任务
+/// src 仍是远端绝对路径（便于重试），rel 信息已体现在 dst。
+fn remote_rel(remote: &str, rel: &str) -> String {
+    // rel 以 "/" 开头（join_remote("", name) → name；递归时 join_remote(rel_prefix)）
+    // 统一：src = remote 目录 + "/" + rel 去掉前导斜杠
+    let base = remote.trim_end_matches('/');
+    format!("{base}/{}", rel.trim_start_matches('/'))
+}
+
+// ---------------------------------------------------------------------------
+// worker
+// ---------------------------------------------------------------------------
+
+/// 下载 worker：等许可 → 远端读 chunk → 本地写文件。
+/// 失败/取消保留半截本地文件（P5 断点续传基础，覆盖写语义见模块头）。
+async fn run_download(
+    app: AppHandle,
+    tm: Arc<TransferManager>,
+    task: TransferTask,
+    cancel: Arc<AtomicBool>,
+    sftp: Arc<SftpSession>,
+) {
+    let _permit = tm.sem.acquire().await;
+    if cancel.load(Ordering::SeqCst) {
+        tm.finish(&app, &task.id, TransferStatus::Cancelled, None).await;
+        return;
+    }
+    tm.set_running(&task.id).await;
+    let start = Instant::now();
+    let mut last_emit = Instant::now();
+    let mut done = 0u64;
+
+    let outcome = async {
+        let dst_path = Path::new(&task.dst);
+        if let Some(parent) = dst_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| SshError::Other(format!("本地目录创建失败：{e}")))?;
+        }
+        let mut rf = sftp.open(task.src.as_str()).await.map_err(sftp_err)?;
+        let mut lf = tokio::fs::File::create(dst_path)
+            .await
+            .map_err(|e| SshError::Other(format!("本地文件创建失败：{e}")))?;
+        let mut buf = vec![0u8; CHUNK];
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                lf.flush().await.ok();
+                return Ok(Outcome::Cancelled);
+            }
+            match rf.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    lf.write_all(&buf[..n])
+                        .await
+                        .map_err(|e| SshError::Other(format!("本地写入失败：{e}")))?;
+                    done += n as u64;
+                    tm.set_done(&task.id, done).await;
+                    if last_emit.elapsed() >= EMIT_INTERVAL {
+                        emit_progress(
+                            &app,
+                            &task.id,
+                            done,
+                            task.total_bytes,
+                            speed_of(done, start),
+                        );
+                        last_emit = Instant::now();
+                    }
+                }
+                Err(e) => return Err(SshError::Other(format!("远端读取失败：{e}"))),
+            }
+        }
+        lf.flush().await.ok();
+        Ok(Outcome::Done)
+    }
+    .await;
+
+    settle(&tm, &app, &task, outcome).await;
+}
+
+/// 上传 worker：等许可 → 确保远端目录 → 本地读 chunk → 远端写文件。
+async fn run_upload(
+    app: AppHandle,
+    tm: Arc<TransferManager>,
+    task: TransferTask,
+    cancel: Arc<AtomicBool>,
+    sftp: Arc<SftpSession>,
+) {
+    let _permit = tm.sem.acquire().await;
+    if cancel.load(Ordering::SeqCst) {
+        tm.finish(&app, &task.id, TransferStatus::Cancelled, None).await;
+        return;
+    }
+    tm.set_running(&task.id).await;
+    let start = Instant::now();
+    let mut last_emit = Instant::now();
+    let mut done = 0u64;
+
+    let outcome = async {
+        let parent = remote_parent(&task.dst);
+        ensure_remote_dir(&sftp, &parent).await?;
+        // create = 打开或截断创建（同名覆盖；P5 改断点续传时调整）
+        let mut wf = sftp.create(task.dst.as_str()).await.map_err(sftp_err)?;
+        let mut lf = tokio::fs::File::open(task.src.as_str())
+            .await
+            .map_err(|e| SshError::Other(format!("本地文件打开失败：{e}")))?;
+        let mut buf = vec![0u8; CHUNK];
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                wf.flush().await.ok();
+                return Ok(Outcome::Cancelled);
+            }
+            match lf.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    wf.write_all(&buf[..n])
+                        .await
+                        .map_err(|e| SshError::Other(format!("远端写入失败：{e}")))?;
+                    done += n as u64;
+                    tm.set_done(&task.id, done).await;
+                    if last_emit.elapsed() >= EMIT_INTERVAL {
+                        emit_progress(
+                            &app,
+                            &task.id,
+                            done,
+                            task.total_bytes,
+                            speed_of(done, start),
+                        );
+                        last_emit = Instant::now();
+                    }
+                }
+                Err(e) => return Err(SshError::Other(format!("本地读取失败：{e}"))),
+            }
+        }
+        wf.flush().await.ok();
+        Ok(Outcome::Done)
+    }
+    .await;
+
+    settle(&tm, &app, &task, outcome).await;
+}
+
+/// worker 收尾：结局 → 终态 + 事件。
+async fn settle(
+    tm: &TransferManager,
+    app: &AppHandle,
+    task: &TransferTask,
+    outcome: Result<Outcome, SshError>,
+) {
+    match outcome {
+        Ok(Outcome::Done) => tm.finish(app, &task.id, TransferStatus::Done, None).await,
+        Ok(Outcome::Cancelled) => {
+            tm.finish(app, &task.id, TransferStatus::Cancelled, None).await
+        }
+        Err(e) => {
+            let msg = e.frontend_message();
+            tm.finish(app, &task.id, TransferStatus::Failed, Some(msg)).await;
+        }
+    }
+}
+
+/// 远端路径的父目录（POSIX；"/a/b.txt" → "/a"；"/a.txt" → "/"）。
+/// pub：ipc/transfers.rs 重试用（由 dst 反推原 remote_dir）。
+pub fn remote_parent(dst: &str) -> String {
+    match dst.rsplit_once('/') {
+        Some((dir, _)) if !dir.is_empty() => dir.to_string(),
+        _ => "/".to_string(),
+    }
+}
+
+/// 逐级确保远端目录存在（try_exists 跳过已有；create_dir 建缺失级）。
+async fn ensure_remote_dir(sftp: &SftpSession, path: &str) -> Result<(), SshError> {
+    let mut acc = String::new();
+    for seg in path.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..") {
+        acc.push('/');
+        acc.push_str(seg);
+        if !sftp.try_exists(acc.as_str()).await.map_err(sftp_err)? {
+            sftp.create_dir(acc.as_str()).await.map_err(sftp_err)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn join_remote_handles_edges() {
+        assert_eq!(join_remote("", "a.txt"), "a.txt");
+        assert_eq!(join_remote("/home", "a.txt"), "/home/a.txt");
+        assert_eq!(join_remote("/home/", "a.txt"), "/home/a.txt");
+        assert_eq!(join_remote("/home/u", "sub/a.txt"), "/home/u/sub/a.txt");
+    }
+
+    #[test]
+    fn join_local_uses_platform_separator() {
+        let joined = join_local("/tmp/dl", "sub/a.txt");
+        assert!(joined.ends_with(&format!("sub{}a.txt", std::path::MAIN_SEPARATOR)));
+    }
+
+    #[test]
+    fn remote_rel_rebuilds_full_path() {
+        assert_eq!(remote_rel("/data/logs", "app.log"), "/data/logs/app.log");
+        assert_eq!(remote_rel("/data/logs/", "app.log"), "/data/logs/app.log");
+        assert_eq!(remote_rel("/data", "sub/x.log"), "/data/sub/x.log");
+    }
+
+    #[test]
+    fn remote_parent_splits() {
+        assert_eq!(remote_parent("/a/b.txt"), "/a");
+        assert_eq!(remote_parent("/a.txt"), "/");
+        assert_eq!(remote_parent("a.txt"), "/");
+    }
+
+    #[tokio::test]
+    async fn manager_register_list_cancel_lifecycle() {
+        let tm = Arc::new(TransferManager::new());
+        let t1 = tm
+            .register("s1".into(), TransferKind::Download, "/r/a".into(), "/l/a".into(), 10)
+            .await;
+        let t2 = tm
+            .register("s1".into(), TransferKind::Upload, "/l/b".into(), "/r/b".into(), 20)
+            .await;
+        let list = tm.list().await;
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].id, t1.id); // seq 升序
+        assert_eq!(list[0].status, TransferStatus::Queued);
+
+        // 取消标记登记成功；取消不存在的任务 → false
+        assert!(tm.cancel(&t1.id).await);
+        assert!(!tm.cancel("nope").await);
+
+        // set_done / set_running 更新映射
+        tm.set_running(&t1.id).await;
+        tm.set_done(&t1.id, 5).await;
+        let t = tm.get(&t1.id).await.unwrap();
+        assert_eq!(t.status, TransferStatus::Running);
+        assert_eq!(t.done_bytes, 5);
+        let _ = t2;
+    }
+}
