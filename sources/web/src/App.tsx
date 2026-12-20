@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { appInfo, TRANSFER_EVENT, type AppInfo, type ProgressEvent } from "./ipc/client";
 import SessionTree from "./components/session/SessionTree";
 import TerminalView from "./components/terminal/TerminalView";
 import FileBrowser from "./components/files/FileBrowser";
 import MonitorPanel from "./components/monitor/MonitorPanel";
+import ServerStatusCard from "./components/monitor/ServerStatusCard";
 import CommandPanel from "./components/commands/CommandPanel";
 import QuickBar from "./components/commands/QuickBar";
 import CommandInput from "./components/commands/CommandInput";
@@ -94,6 +95,22 @@ export default function App() {
     pingSync(tabs.map((t) => t.sessionId));
   }, [tabs, pingSync]);
 
+  // P6.10：侧栏状态卡自动采样——活动标签终端 ready 后自动启动一次监控
+  // （每会话仅一次，用户手动停止后不强制重启）；切换活动标签时若采样器
+  // 仍在运行则跟随切换（单采样器语义，与 monitor store 一致）。
+  const autoMonitored = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!activeId || active?.status !== "ready") return;
+    const m = useMonitor.getState();
+    if (m.sessionId === activeId) return;
+    if (!autoMonitored.current.has(activeId)) {
+      autoMonitored.current.add(activeId);
+      void m.start(activeId);
+      return;
+    }
+    if (m.status === "sampling") void m.start(activeId);
+  }, [activeId, active]);
+
   // 文件面板布局（P2.7）：打开时终端/文件垂直分屏（SplitPane 可拖比例+持久化），
   // 关闭时工作区独占。workspace 内容两处复用，提取为变量。
   const workspace = (
@@ -132,6 +149,7 @@ export default function App() {
   return (
     <div className="app">
       <aside className="sidebar">
+        <ServerStatusCard activeId={activeId} />
         <div className="panel-title">会话</div>
         <SessionTree />
       </aside>
