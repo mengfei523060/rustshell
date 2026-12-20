@@ -355,7 +355,7 @@
 - ✅ **6.5 打包（.app 产物）**（16:34 重建含全部 P6 代码；**16:58 再重建含 2.8 CHUNK 优化**，11.04 MiB；build_app.sh 改 `--bundles app`）
   - `RustShell.app` 已重建至 rustshell 根目录（11.0 MiB，16:34）——含 6.1 代理/6.2 主题/6.3 设置中心/6.8 日志/兼容模式开关全部代码；v0.1.0、图标齐全
   - **build_app.sh 改 `--bundles app`**：DMG 需 hdiutil（沙箱内 `hdiutil create failed - 操作不被允许`），CI/沙箱外可改回 `--bundles dmg,app`
-  - ⏳ DMG 格式待沙箱外 hdiutil 权限（或用户终端自行 `hdiutil create`）
+  - ✅ **DMG 已生成**（17:34，提权 hdiutil 一次成功）：`RustShell-0.1.0.dmg`（7.6 MiB，UDZO，含 RustShell.app + Applications 软链的拖安装布局；`hdiutil verify` 校验和 VALID；*.dmg 入 .gitignore 作根目录产物）
 - ✅ **GUI 目视验证**（17:10–17:15；用户授权 cua 后对 RustShell.app 实测；截图存 `gui-verification/`）
   - 01 主布局：四区（会话树侧栏/顶部 tabbar/命令栏/主区+状态栏）、欢迎页、IPC 往返徽章、footer「P6 · PLAN v1.1」——正常
   - 02 连接向导：全控件渲染（名称/分组/主机/端口/用户名/认证方式/密码安全框「只存系统钥匙串，不落库、不回显」/代理/兼容模式复选框/四按钮）；键入主机+用户名成功；密码留空点「测试连接」→ 红字「连接错误：未保存密码凭据…」——证明 GUI→IPC→russh→服务器 链路到认证边界全通
@@ -363,4 +363,4 @@
   - tabbar 传输/文件/监控/命令/快捷/设置 切换按钮状态正常（文件/监控无会话时 disabled 符合设计）
   - 05 会话树节点：`RUSTSHELL_DATA_DIR` 指向工作区 DB 副本（含 WAL 三文件复制+注入一行会话）启动单实例，树渲染「验证-196」节点、footer「会话 1」——**保存后会话→树节点链路验证通过**（沙箱禁写 ~/Library 真实 DB，副本法零提权完成）；验证后已清理副本实例、恢复真实 DB 实例
   - ⏳ 留待用户：输入密码后的真实连接+终端/SFTP/监控面板目视（密码字段按规则不代输）
-- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.6 签名（需 Developer ID 证书 + notarytool 凭据）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、DMG（沙箱外权限）、端到端实测（B1 测试服务器）
+- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.6 签名（需 Developer ID 证书 + notarytool 凭据）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、端到端实测（B1 测试服务器）
