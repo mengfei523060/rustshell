@@ -84,7 +84,7 @@
   - 前端：`ipc/client.ts` 加 Session/Group/SessionDraft 类型 + 9 个 invoke 封装；`stores/sessions.ts`（zustand：load/saveSession/removeSession/reorder/saveGroup 返回 Group|null/removeGroup/reorderGroups）；`components/session/SessionTree.tsx`（树渲染+右键菜单 CRUD+内联重命名+HTML5 拖拽排序/跨组移动）；`components/session/ConnectDialog.tsx`（新建会话向导：名称/主机/端口/用户/认证方式，密码字段禁用待 1.3 keyring）；App.tsx 侧栏接入 + 状态栏会话数；styles.css 追加树/菜单/模态样式
   - ✅ 验证：`cargo` 编译通过（仅剩 settings/migration_count 等未接线 dead_code 警告）；前端 `tsc --noEmit` + `npm run build`（vite 6.4.6，157.7 KB js）通过；`tauri dev --no-dev-server` 启动成功——日志「数据库迁移完成：v1」「SQLite 就绪」，窗口运行中（pid 47732）
   - 🔧 修复：日志初始化在沙箱下仍 panic——`create_dir_all` 对已存在目录返回 Ok 但 `rolling::daily` 创建日志文件被拒即 panic；改为探针文件（OpenOptions append 试探 → 成功才用 rolling appender，失败回退 stderr）
-  - ✅ GUI 目视验证完成（17:10–17:15，cua 授权后）：向导渲染/键入/校验/测试连接错误提示均实测（见下「GUI 目视验证」节）；会话树空态渲染已验证；保存后会话节点渲染未目视（自动化键入焦点漂移中断，dao 单测覆盖存储层）
+  - ✅ GUI 目视验证完成（17:10–17:15，cua 授权后）：向导渲染/键入/校验/测试连接错误提示均实测（见下「GUI 目视验证」节）；会话树空态渲染已验证；保存后会话节点渲染经种子 DB 副本验证（05 截图，树节点+footer「会话 1」正常）
 
 - ✅ **1.3 keyring 封装（密码只进钥匙串）**（11:23–11:50，代码完成+测试通过，运行时目视验收待用户）
   - `sources/src-tauri/src/creds.rs`：service="rustshell"、username=session_id 的钥匙串封装——`set_credential`（空密码本地拒绝）/`get_credential`（NoEntry→None）/`has_credential`（只回存在性）/`clear_credential`（幂等）；全同步阻塞，IPC 层 spawn_blocking
@@ -361,5 +361,6 @@
   - 02 连接向导：全控件渲染（名称/分组/主机/端口/用户名/认证方式/密码安全框「只存系统钥匙串，不落库、不回显」/代理/兼容模式复选框/四按钮）；键入主机+用户名成功；密码留空点「测试连接」→ 红字「连接错误：未保存密码凭据…」——证明 GUI→IPC→russh→服务器 链路到认证边界全通
   - 03/04 设置面板：12 主题 swatch+导入导出+终端三滑块+采样间隔+传输并发+日志目录/导出；Tokyo Night 切换全局生效、切回 Mocha 还原
   - tabbar 传输/文件/监控/命令/快捷/设置 切换按钮状态正常（文件/监控无会话时 disabled 符合设计）
-  - ⏳ 留待用户：输入密码后的真实连接+终端/SFTP/监控面板目视（密码字段按规则不代输）；保存会话后树节点渲染
+  - 05 会话树节点：`RUSTSHELL_DATA_DIR` 指向工作区 DB 副本（含 WAL 三文件复制+注入一行会话）启动单实例，树渲染「验证-196」节点、footer「会话 1」——**保存后会话→树节点链路验证通过**（沙箱禁写 ~/Library 真实 DB，副本法零提权完成）；验证后已清理副本实例、恢复真实 DB 实例
+  - ⏳ 留待用户：输入密码后的真实连接+终端/SFTP/监控面板目视（密码字段按规则不代输）
 - 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.6 签名（需 Developer ID 证书 + notarytool 凭据）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、DMG（沙箱外权限）、端到端实测（B1 测试服务器）
