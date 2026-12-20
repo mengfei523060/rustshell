@@ -76,6 +76,9 @@ pub struct TransferTask {
     pub done_bytes: u64,
     pub status: TransferStatus,
     pub error: Option<String>,
+    /// 下载续传：本地临时文件路径（`<dst>.part`，P5.3；完成/取消时移除）。
+    /// 存在且大小可信 → 重试时以该大小为 offset 续读远端。
+    pub partial_path: Option<String>,
 }
 
 /// 进度事件 kind（PLAN ProgKind + cancelled 扩展）。
@@ -162,6 +165,7 @@ impl TransferManager {
             done_bytes: 0,
             status: TransferStatus::Queued,
             error: None,
+            partial_path: None,
         };
         self.tasks
             .lock()
@@ -190,6 +194,22 @@ impl TransferManager {
         }
     }
 
+    /// P5.3：worker 启动时记录本地临时文件路径（下载续传用）。
+    pub(crate) async fn set_partial(&self, id: &str, path: &str) {
+        let mut map = self.tasks.lock().await;
+        if let Some(t) = map.get_mut(id) {
+            t.partial_path = Some(path.to_string());
+        }
+    }
+
+    /// P5.3：下载完成改名后清除临时路径标记（finish 不再删除）。
+    pub(crate) async fn clear_partial(&self, id: &str) {
+        let mut map = self.tasks.lock().await;
+        if let Some(t) = map.get_mut(id) {
+            t.partial_path = None;
+        }
+    }
+
     /// 终态写入 + 事件发射 + 清理取消标记。
     pub(crate) async fn finish(&self, app: &AppHandle, id: &str, status: TransferStatus, error: Option<String>) {
         let (done, total, task_id) = {
@@ -204,6 +224,14 @@ impl TransferManager {
                 }
             }
         };
+        // P5.3：成功完成 → 临时文件已改名到 dst（worker 内 clear_partial）；
+        // 取消/失败 → 删除 .part（PLAN §3.6 降级方案：失败不保留半截，
+        // 避免覆盖写风险与磁盘残留）。
+        if !matches!(status, TransferStatus::Done) {
+            if let Some(part) = self.tasks.lock().await.get(id).and_then(|t| t.partial_path.clone()) {
+                let _ = tokio::fs::remove_file(&part).await;
+            }
+        }
         self.cancels.lock().await.remove(id);
         let kind = match status {
             TransferStatus::Done => ProgKind::Done,
@@ -493,12 +521,44 @@ async fn run_download(
                 .await
                 .map_err(|e| SshError::Other(format!("本地目录创建失败：{e}")))?;
         }
+        // P5.3 断点续传：本地临时文件 `<dst>.part` 已存在 → 以其大小为 offset
+        // 续读远端（russh-sftp 4.0 File 实现 AsyncRead/AsyncSeek，read 自带 offset）。
+        // 大小不一致（远端文件已变化）→ 删除临时文件从头下载（安全优先，PLAN §3.6）。
+        let part_path = format!("{}.part", task.dst);
+        tm.set_partial(&task.id, &part_path).await;
+        let mut offset = 0u64;
         let mut rf = sftp.open(task.src.as_str()).await.map_err(sftp_err)?;
-        let mut lf = tokio::fs::File::create(dst_path)
-            .await
-            .map_err(|e| SshError::Other(format!("本地文件创建失败：{e}")))?;
+        let remote_size = rf.metadata().await.map_err(sftp_err)?.len();
+        let mut lf = match tokio::fs::File::open(&part_path).await {
+            Ok(mut f) => {
+                let len = f.metadata().await.map_err(|e| SshError::Other(format!("本地临时文件读取失败：{e}")))?.len();
+                if len == remote_size && len > 0 {
+                    // 远端未变化：从 len 处续读
+                    offset = len;
+                    use tokio::io::AsyncSeekExt;
+                    f.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| SshError::Other(format!("临时文件定位失败：{e}")))?;
+                    Some(f)
+                } else {
+                    // 大小不一致或空文件：丢弃临时文件，从头开始
+                    let _ = tokio::fs::remove_file(&part_path).await;
+                    None
+                }
+            }
+            Err(_) => None,
+        };
+        let mut lf = match lf {
+            Some(f) => f,
+            None => tokio::fs::File::create(&part_path)
+                .await
+                .map_err(|e| SshError::Other(format!("本地文件创建失败：{e}")))?,
+        };
         let mut buf = vec![0u8; CHUNK];
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if offset > 0 {
+            // 续传起点同步到任务进度（前端显示已下载部分）
+            done = offset;
+            tm.set_done(&task.id, done).await;
+        }
         loop {
             if cancel.load(Ordering::SeqCst) {
                 lf.flush().await.ok();
@@ -527,6 +587,11 @@ async fn run_download(
             }
         }
         lf.flush().await.ok();
+        // 完成：临时文件改名为目标文件（原子替换，覆盖旧文件）
+        tokio::fs::rename(&part_path, dst_path)
+            .await
+            .map_err(|e| SshError::Other(format!("本地文件改名失败：{e}")))?;
+        tm.clear_partial(&task.id).await;
         Ok(Outcome::Done)
     }
     .await;
