@@ -191,4 +191,9 @@
   - 前端：`client.ts` `IntegrationInfo` + 三 API；`components/files/IntegrationDialog.tsx`（新增模态：安装状态行/shell 选择/安装·卸载·关闭/Esc+遮罩关闭）；`FileBrowser.tsx` 工具栏「集成」按钮；styles.css P2.6 段
   - 验证：`cargo check --all-targets` 零警告；`cargo test` **54/54**（+8 集成单测，修 E0382 元组 move 顺序/块尾换行/rc_path 双斜杠/标记计数 3 处）；`tsc --noEmit` + `vite build` 通过
   - 偏差记录：PLAN §2.5 只列 `install_integration`，`uninstall`/`status` 为实用扩展；集成入口放文件面板工具栏（设置页统一入口后续阶段补）；⏳ 运行时验收（远端 `cd` → 文件面板跳转，§5 2.6）待 B1
-- ⬜ 2.7–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.7–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **2.7 分屏布局（终端上/文件下，拖拽比例+持久化）**（13:21–13:22，代码完成）
+  - `components/layout/SplitPane.tsx`（新增）：垂直分屏容器——上 pane flex:1 填充（终端区），下 pane 固定高度（文件面板）；分隔条 pointer capture 拖拽（拖出元素外仍跟随），高度按 storageKey 持久化 localStorage（键 `rustshell.layout.split`，pointerup 落盘），min 100px / 上 pane 至少 40px
+  - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
+  - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
+  - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P3–P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

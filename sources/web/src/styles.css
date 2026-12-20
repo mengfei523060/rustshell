@@ -670,12 +670,48 @@ body {
 }
 
 .file-pane {
-  height: 240px;
-  min-height: 120px;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--bg);
   border-top: 1px solid var(--border);
+}
+
+/* ---- P2.7 分屏布局（终端上/文件下，拖拽分隔条）---- */
+.split-pane {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.split-top {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.split-divider {
+  flex: none;
+  height: 5px;
+  cursor: row-resize;
+  background: var(--border);
+  transition: background 0.12s;
+}
+
+.split-divider:hover,
+.split-divider:active {
+  background: var(--accent);
+}
+
+.split-bottom {
+  flex: none;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .file-toolbar {

@@ -4,6 +4,7 @@ import { appInfo, TRANSFER_EVENT, type AppInfo, type ProgressEvent } from "./ipc
 import SessionTree from "./components/session/SessionTree";
 import TerminalView from "./components/terminal/TerminalView";
 import FileBrowser from "./components/files/FileBrowser";
+import SplitPane from "./components/layout/SplitPane";
 import TransferPanel from "./components/transfers/TransferPanel";
 import { useSessions } from "./stores/sessions";
 import { useTerminals } from "./stores/terminals";
@@ -63,6 +64,41 @@ export default function App() {
     void bindFiles(activeId);
   }, [activeId, bindFiles]);
 
+  // 文件面板布局（P2.7）：打开时终端/文件垂直分屏（SplitPane 可拖比例+持久化），
+  // 关闭时工作区独占。workspace 内容两处复用，提取为变量。
+  const workspace = (
+    <section className={`workspace${tabs.length > 0 ? " workspace-term" : ""}`}>
+      {tabs.length > 0 ? (
+        // P1.7 多标签保活：所有已打开终端保持挂载（xterm 实例/scrollback/连接不丢），
+        // 非激活面板 display:none 隐藏；重新激活时 ResizeObserver → fit → PTY window-change。
+        // 关标签才卸载（term_close 断开）。
+        tabs.map((t) => (
+          <div
+            key={t.sessionId}
+            className={`term-pane${t.sessionId === activeId ? " active" : ""}`}
+          >
+            <TerminalView sessionId={t.sessionId} />
+          </div>
+        ))
+      ) : (
+        <>
+          <h1>RustShell</h1>
+          <p>
+            类 FinalShell 的 SSH 终端 + SFTP + 监控 · 开发中（P1.6
+            终端视图）· 在左侧双击会话打开终端
+          </p>
+          {info && (
+            <pre className="ipc-result">
+              IPC 往返成功：{info.name} v{info.version} · {info.platform}/
+              {info.arch}
+            </pre>
+          )}
+          {error && <pre className="ipc-error">IPC 失败：{error}</pre>}
+        </>
+      )}
+    </section>
+  );
+
   return (
     <div className="app">
       <aside className="sidebar">
@@ -115,37 +151,16 @@ export default function App() {
             文件
           </button>
         </nav>
-        <section className={`workspace${tabs.length > 0 ? " workspace-term" : ""}`}>
-          {tabs.length > 0 ? (
-            // P1.7 多标签保活：所有已打开终端保持挂载（xterm 实例/scrollback/连接不丢），
-            // 非激活面板 display:none 隐藏；重新激活时 ResizeObserver → fit → PTY window-change。
-            // 关标签才卸载（term_close 断开）。
-            tabs.map((t) => (
-              <div
-                key={t.sessionId}
-                className={`term-pane${t.sessionId === activeId ? " active" : ""}`}
-              >
-                <TerminalView sessionId={t.sessionId} />
-              </div>
-            ))
-          ) : (
-            <>
-              <h1>RustShell</h1>
-              <p>
-                类 FinalShell 的 SSH 终端 + SFTP + 监控 · 开发中（P1.6
-                终端视图）· 在左侧双击会话打开终端
-              </p>
-              {info && (
-                <pre className="ipc-result">
-                  IPC 往返成功：{info.name} v{info.version} · {info.platform}/
-                  {info.arch}
-                </pre>
-              )}
-              {error && <pre className="ipc-error">IPC 失败：{error}</pre>}
-            </>
-          )}
-        </section>
-        {filesOpen && active && <FileBrowser />}
+        {filesOpen && active ? (
+          <SplitPane
+            storageKey="rustshell.layout.split"
+            defaultBottom={240}
+            top={workspace}
+            bottom={<FileBrowser />}
+          />
+        ) : (
+          workspace
+        )}
       </div>
       <TransferPanel />
       <footer className="statusbar">
@@ -161,7 +176,7 @@ export default function App() {
           </span>
         )}
         {(storeError || error) && <span className="status-err">存储/IPC 异常</span>}
-        <span>P2.3 · PLAN v1.1</span>
+        <span>P2.7 · PLAN v1.1</span>
       </footer>
     </div>
   );
