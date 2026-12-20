@@ -1,0 +1,18 @@
+# 集成测试用一次性 sshd 容器（PLAN P0.5「CI 起容器」）。
+# 用法：docker compose -f sources/tests/docker-compose.yml up -d --build
+#      cargo test --manifest-path sources/tests/Cargo.toml
+#      docker compose -f sources/tests/docker-compose.yml down -v
+services:
+  sshd:
+    build:
+      context: .
+      dockerfile: sshd/Dockerfile
+    ports:
+      - "127.0.0.1:2222:22" # 只绑回环，避免暴露到局域网
+    healthcheck:
+      # bash 内建 /dev/tcp 探测 22 端口（镜像不装 procps/net-tools）
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/22 || exit 1"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+      start_period: 3s

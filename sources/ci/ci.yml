@@ -47,3 +47,29 @@ jobs:
       - name: Rust tests
         working-directory: sources/src-tauri
         run: cargo test
+
+  # russh 全链路集成测试（PLAN P0.5）：对 docker sshd 容器跑
+  # 连接→认证（密码/公钥）→shell→SFTP 往返（sources/tests/）。
+  integration:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build & start test sshd
+        run: |
+          docker build -f sources/tests/sshd/Dockerfile -t rustshell-e2e-sshd sources/tests
+          docker run -d --name e2e-sshd -p 127.0.0.1:2222:22 rustshell-e2e-sshd
+          for i in $(seq 1 15); do
+            nc -z 127.0.0.1 2222 && break
+            sleep 2
+          done
+          nc -z 127.0.0.1 2222 || { echo "sshd 容器未就绪"; exit 1; }
+
+      - name: E2E tests
+        run: cargo test --manifest-path sources/tests/Cargo.toml
+
+      - name: Container logs (on failure)
+        if: failure()
+        run: docker logs e2e-sshd || true

@@ -1,0 +1,13 @@
+[package]
+name = "rustshell-e2e"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "russh 全链路集成测试（PLAN P0.5）：对 docker sshd 容器跑 连接→认证→shell→SFTP 往返"
+
+[dependencies]
+# 与 src-tauri 同版本同 feature（aws-lc-rs 默认后端、ed25519/RSA/ECDSA）
+russh = "0.66"
+russh-sftp = { version = "4.0", features = ["raw-string"] }
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"

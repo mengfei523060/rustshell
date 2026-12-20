@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 构建 RustShell.app 并复制到 rustshell 根目录（用户约定：.app 产物放根目录）。
 # 用法：bash sources/scripts/build_app.sh
+# 说明：--bundles app 只打 .app——DMG 需 hdiutil（沙箱内被拒，P6.5 待沙箱外权限）；
+#       CI/沙箱外可改回 --bundles dmg,app 产出双格式。
 # 说明：sources/ 非标准布局（web/ 与 src-tauri/ 为兄弟目录）下，tauri CLI 的项目发现
 # 要求 tauri.conf.json 在 cwd 或其子目录——从 web/ 运行会报 "Couldn't recognize the
 # current folder as a Tauri project"。且 beforeDev/BuildCommand 钩子在 sources/（tauri
@@ -16,7 +18,7 @@ npm run build
 
 # 2) Tauri 打包（从 src-tauri/ 运行，CLI 可发现 tauri.conf.json）
 cd "$ROOT/sources/src-tauri"
-../web/node_modules/.bin/tauri build
+../web/node_modules/.bin/tauri build --bundles app
 
 APP_DIR="$ROOT/sources/src-tauri/target/release/bundle/macos"
 APP="$(find "$APP_DIR" -maxdepth 1 -name '*.app' 2>/dev/null | head -1 || true)"
