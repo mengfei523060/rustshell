@@ -1,9 +1,0 @@
-/Users/dream/ai/shell/rustshell/sources/spike/target/debug/build/salsa20/e0e3752888bcb86a/out/salsa20-e0e3752888bcb86a.d: /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/lib.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends/soft.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/xsalsa.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/../README.md
-
-/Users/dream/ai/shell/rustshell/sources/spike/target/debug/build/salsa20/e0e3752888bcb86a/out/libsalsa20-e0e3752888bcb86a.rmeta: /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/lib.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends/soft.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/xsalsa.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/../README.md
-
-/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/lib.rs:
-/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends.rs:
-/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends/soft.rs:
-/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/xsalsa.rs:
-/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/../README.md:

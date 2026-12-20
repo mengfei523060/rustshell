@@ -1,5 +1,5 @@
 # 构建产物
-sources/src-tauri/target/
+target/
 sources/web/node_modules/
 sources/web/dist/
 *.app

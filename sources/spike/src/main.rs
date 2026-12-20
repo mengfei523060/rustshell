@@ -78,7 +78,7 @@ impl Handler for SpikeHandler {
     async fn kex_done(
         &mut self,
         _shared_secret: Option<&[u8]>,
-        names: &russh::negotiation::Names,
+        names: &russh::Names,
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         println!(
