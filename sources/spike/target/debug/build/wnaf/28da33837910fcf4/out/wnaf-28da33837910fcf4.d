@@ -1,0 +1,10 @@
+/Users/dream/ai/shell/rustshell/sources/spike/target/debug/build/wnaf/28da33837910fcf4/out/wnaf-28da33837910fcf4.d: /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/lib.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/base.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/limb_buffer.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/scalar.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/traits.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/../README.md
+
+/Users/dream/ai/shell/rustshell/sources/spike/target/debug/build/wnaf/28da33837910fcf4/out/libwnaf-28da33837910fcf4.rmeta: /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/lib.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/base.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/limb_buffer.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/scalar.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/traits.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/../README.md
+
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/lib.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/base.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/limb_buffer.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/scalar.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/traits.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wnaf-0.14.1/src/../README.md:

@@ -1,0 +1,15 @@
+[package]
+name = "russh-spike"
+version = "0.1.0"
+description = "russh 兼容性 spike（PLAN P0.6）：认证/算法/吞吐/SFTP 速率验证 CLI"
+edition = "2021"
+
+[dependencies]
+russh = "0.66"
+russh-sftp = "4.0"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+
+[workspace]
+members = []

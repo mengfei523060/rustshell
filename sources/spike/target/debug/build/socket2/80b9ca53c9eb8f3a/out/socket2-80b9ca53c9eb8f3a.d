@@ -1,0 +1,9 @@
+/Users/dream/ai/shell/rustshell/sources/spike/target/debug/build/socket2/80b9ca53c9eb8f3a/out/socket2-80b9ca53c9eb8f3a.d: /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/lib.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sockaddr.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/socket.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sockref.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sys/unix.rs
+
+/Users/dream/ai/shell/rustshell/sources/spike/target/debug/build/socket2/80b9ca53c9eb8f3a/out/libsocket2-80b9ca53c9eb8f3a.rmeta: /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/lib.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sockaddr.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/socket.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sockref.rs /Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sys/unix.rs
+
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/lib.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sockaddr.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/socket.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sockref.rs:
+/Users/dream/ai/shell/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/socket2-0.6.7/src/sys/unix.rs:

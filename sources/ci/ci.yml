@@ -1,0 +1,48 @@
+# GitHub Actions CI（PLAN P0.5）。入库时请将本文件移至仓库 .github/workflows/ci.yml。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system deps
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sources/web/package-lock.json
+
+      - name: Web deps
+        working-directory: sources/web
+        run: npm ci
+
+      - name: Web build
+        working-directory: sources/web
+        run: npm run build
+
+      - name: Rust check
+        working-directory: sources/src-tauri
+        run: cargo check --all-targets
+
+      - name: Rust tests
+        working-directory: sources/src-tauri
+        run: cargo test
