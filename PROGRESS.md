@@ -232,4 +232,11 @@
   - 测试：10 个解析器单测（Linux/macOS/Windows EN·ZH/亚毫秒/非回包行/超时检测/seq 间隙/丢包率/空态幂等）——全量 96/96 绿；本机真实 ping 输出格式核对一致（含 macOS 持续 ping「Request timeout for icmp_seq N」行）
   - 构建：cargo check 通过（tauri dev 已自动重建重启，13:57:35 pid 33848）；tsc+vite build 通过（1050 KB/gzip 326 KB）
   - ⏳ 运行时徽标验收（开标签→徽标出现；拔线/弱网→超时/丢包告警，M3「断线 10 秒内告警」）待 GUI 操作或 B1
-- ⬜ 3.6 traceroute_once（跨平台子进程 + 结果表格，Windows tracert 分支）——未开始。
+- ✅ **3.6 traceroute_once**（14:00–14:11，代码完成并提交 6690520；96/96+9=105 测试全绿）
+  - 后端 `netdiag/trace.rs`：`TraceHop{hop,host,ip,rtts}`/`TraceResult{host,hops,unavailable,error}`（camelCase serde）；`parse_trace_line` 兼容 Unix traceroute（`host (ip)`+`ms` RTT+`*` 超时+`!X` 标志）、Windows tracert EN（`<1 ms`，IP 行尾）与 ZH（「毫秒」「请求超时。」）；`looks_like_ip` 4 段纯数字并容忍包裹括号（区分 `3.571` 类 RTT 数字）
+  - `traceroute_once` 子进程：Unix `traceroute -m <hops> -w 2` / Windows `tracert -h <hops> -w 2000 -d`；整体预算 hops×6+15s，到点 kill 并解析已收集输出（部分结果）；spawn 失败 → `unavailable:true`（PLAN §3.5「两者都失败则标记不可用」）
+  - IPC `ipc/netdiag.rs`：`traceroute_once(sessionId?|host?, maxHops?)`（sessionId 优先解析 host，否则 host 必填）；lib.rs 注册
+  - 前端：`client.ts` TraceHop/TraceResult/tracerouteOnce；`TraceDialog.tsx`（host 可改+stale guard+重新追踪+不可用警示+全超时行置灰+RTT 格式化）；SessionTree 右键「路由追踪」；styles.css `.trace-*`
+  - 测试：9 个解析单测（Unix 回包/无主机名+标志/`* * *`、Windows EN/ZH、超时行 EN/ZH、表头摘要过滤、亚毫秒+大 RTT）——全量 105/105 绿
+  - 构建：cargo test netdiag 18/18；tsc+vite build 通过；commit 6690520（7 files +584）
+  - ⏳ 运行时验收（会话树右键→表格渲染）待 GUI 操作；Windows tracert 分支待 Windows 实机或 B1
