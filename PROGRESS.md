@@ -28,7 +28,7 @@
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
 | P5 编辑器与传输完善 | ✅ 完成 | 4/4（5.1–5.4 全部完成） |
-| P6 打磨与发布 | 🚧 进行中 | 2/9（6.2 主题、6.3 设置中心完成；语言 zh/en 延后） |
+| P6 打磨与发布 | 🚧 进行中 | 3/9（6.1 代理、6.2 主题、6.3 设置中心完成；语言 zh/en 延后） |
 
 ## 阻塞与风险
 
@@ -196,7 +196,7 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 已完成（5.1–5.4）、P6 进行中（6.2/6.3 完成）。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 已完成（5.1–5.4）、P6 进行中（6.1/6.2/6.3 完成）。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -301,6 +301,15 @@
 
 ### P6 打磨与发布
 
+- ✅ **6.1 代理支持**（16:10–16:20，commit 57bce7d；cargo check 全绿、cargo test 140/140、tsc + vite build 通过）
+  - `ssh/proxy.rs`：`ProxyConfig{kind,host,port,username?}`（camelCase + deny_unknown_fields；parse 校验 host 非空/port 非 0，中文错误）；SOCKS5 走 `tokio-socks` `Socks5Stream::connect[_with_password]`；HTTP CONNECT 手写握手（`CONNECT host:port HTTP/1.1` + Host + 可选 `Proxy-Authorization: Basic`，逐字节读响应头至 `\r\n\r\n`、8KiB 上限、非 200 报错且 407 提示「代理需要认证」）；5 个测试（parse 合法×2/非法×3 合一、mock 代理成功路径含认证头校验+隧道回声、407 拒绝路径）
+  - **坑**：`tokio-socks 0.4` 依赖 tokio 0.3.7（TcpStream 类型与项目 tokio 1.54 冲突，E0308/E0521）→ 升级 `0.5` 解决；`spawn_blocking` 闭包需 move 所有权（E0521）
+  - `client.rs`：`ConnectParams += proxy/proxy_password`；`connect()` 有代理 → `establish_stream` 建 TCP 流 → `russh::client::connect_stream`（无代理原 `connect` 路径）
+  - `creds.rs`：代理凭据三函数（钥匙串条目 username=`{session_id}:proxy`，与 SSH 密码同 service；空密码拒绝/NoEntry→Ok(None)/幂等删除）
+  - `manager.rs`：`TestTarget += proxy/proxy_password`；`assemble_proxy` 助手（空 JSON→None 直连；草稿密码一次性传入优先；有 username 才查钥匙串 spawn_blocking）；`connect`/`do_connect`/`do_open_sftp`/`test` 四路传参（终端连接、SFTP 数据连接、探测连接、重连同路径）
+  - `ipc/sessions.rs`：`TestDraft += proxyJson/proxyPassword`；`test_connection` 已保存会话读 DB proxy_json/草稿用入参；`set_proxy_credential`/`clear_proxy_credential` 命令；`delete_session` 级联清理代理密码；lib.rs 注册
+  - 前端：`client.ts` TestDraft 类型 + `setProxyCredential`/`clearProxyCredential`；`ConnectDialog` 代理 UI（「使用代理」开关 + 类型 SOCKS5/HTTP + 主机/端口/用户名/密码；`parseProxyJson` 编辑回填（损坏 JSON 静默忽略）、`buildProxyJson` 落库 proxy_json、persist 写钥匙串（填了新密码才覆盖；关闭代理时清理旧条目）；校验 host 必填/端口 1-65535）；`styles.css` `.proxy-toggle`
+  - ⏳ 运行时验收（真实代理建链成功/失败路径）待 B1/GUI 实测
 - ✅ **6.2 主题系统**（16:00–16:10，commit 3a8e97b；cargo test 135/135、tsc + vite build 通过）
   - 12 套内置主题 JSON（`sources/web/themes/`，静态导入无运行时 fetch）：catppuccin-mocha（默认，值同原 XTERM_THEME）/catppuccin-latte/tokyo-night/dracula/gruvbox-dark/one-dark/nord/solarized-dark/solarized-light/monokai/github-dark/ayu-mirage；schema `{name,bg,panel,fg,fgDim,border,accent,ok,err,warn,cursor,ansi[16]}`（PLAN §3.10 最小集超集，导入导出兼容最小集）
   - `lib/themes.ts`：`normalizeTheme`（bg/fg 必需 #rrggbb 校验；派生兜底 accent=ansi[4]/ok=ansi[2]/err=ansi[1]/warn=ansi[3]，panel/fgDim/border 兜底 bg 系）+ `toXtermTheme`（ITheme 映射，selection=accent+"55"）+ `applyThemeCss`（9 个 CSS 变量 documentElement.setProperty + colorScheme 按 YIQ 亮度切换）
@@ -312,4 +321,4 @@
   - 监控：采样间隔 1-60 秒——持久化 `monitor.intervalSec` + 立即同步 monitor store `setIntervalMs`（采样中自动以新间隔重启；load 时同样同步）
   - 传输：并发 1-10——lib.rs setup 启动读 `transfer.concurrency` → `TransferManager::with_concurrency(clamp(1,10))`（**重启生效**，UI 已注记）；删 `TransferManager::new()`（dead_code）只留带参构造
   - **偏差**：语言 zh/en（PLAN 6.3 清单）本轮延后——全量 i18n 工作量大且 MVP 用户为中文运维，记入待办
-- 待办（P6 剩余）：6.1 代理支持、6.4 端口转发 GUI、6.5 打包完善（DMG 需沙箱外 hdiutil 权限，本轮 .app 已手动构建至根目录）、6.6 签名（需证书）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、6.8 日志（tracing 已有基础）、6.9 端到端实测（B1）
+- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.5 打包完善（DMG 需沙箱外 hdiutil 权限，.app 已手动构建至根目录）、6.6 签名（需证书）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、6.8 日志导出（tracing 已有基础）、6.9 文档（README/用户手册/FAQ）、端到端实测（B1）
