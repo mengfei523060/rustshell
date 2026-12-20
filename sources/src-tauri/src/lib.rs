@@ -71,6 +71,22 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION"),
                 std::env::consts::OS
             );
+            // P1.1：SQLite 状态。路径决策：RUSTSHELL_DATA_DIR 环境变量 > app_data_dir。
+            // 初始化失败只记错误不阻塞启动（会话存储不可用，后续 IPC 再报错）。
+            let db_result: anyhow::Result<store::Db> = (|| {
+                let dir = match std::env::var("RUSTSHELL_DATA_DIR") {
+                    Ok(d) if !d.is_empty() => std::path::PathBuf::from(d),
+                    _ => app.path().app_data_dir()?,
+                };
+                store::Db::open(&dir.join("rustshell.db"))
+            })();
+            match db_result {
+                Ok(db) => {
+                    tracing::info!("SQLite 就绪");
+                    app.manage(db);
+                }
+                Err(e) => tracing::error!("SQLite 初始化失败（会话存储不可用）：{e:#}"),
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![app_info])

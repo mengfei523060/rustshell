@@ -23,7 +23,7 @@
 | 阶段 | 状态 | 进度 |
 |---|---|---|
 | P0 环境与骨架 | 🚧 进行中 | 3/6 |
-| P1 会话+SSH+终端 MVP | ⬜ 未开始 | 0/8 |
+| P1 会话+SSH+终端 MVP | 🚧 进行中 | 1/8 |
 | P2 SFTP 文件管理 | ⬜ 未开始 | 0/8 |
 | P3 监控与网络诊断 | ⬜ 未开始 | 0/6 |
 | P4 命令系统 | ⬜ 未开始 | 0/6 |
@@ -61,6 +61,18 @@
   - ✅ 代码清理（11:09）：cargo fix 修 2 处 `mut` 冗余；stty 调用加 `stderr(null)` 消除非 tty 噪音；release 重建无警告
   - 🚧 成功路径待用户在终端 pty-2 输入密码实测 check/bench/sftp-bench；`--compat` 老式算法追加 TODO；keyboard-interactive prompt echo=false 隐藏输入未做
 
-#### P1–P6
+#### P1 会话+SSH+终端 MVP
 
-⬜ 全部未开始。步骤清单见 PLAN.md §5（P1 1.1–1.8、P2 2.1–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **1.1 SQLite 存储层**（11:13–11:16）
+  - 新增 `sources/src-tauri/src/store/db.rs`：迁移框架（PRAGMA user_version；MIGRATIONS 数组只增不改；每迁移独立事务且版本号同事务提交，防"表已建版本没动"）；打开时 WAL + foreign_keys + busy_timeout=5000；`Db{conn: Arc<Mutex<Connection>>}` + `with()`（spawn_blocking 短锁，锁不跨 await）；`open`/`open_in_memory`
+  - 重写 `store/dao.rs`：v1 迁移只建 sessions/groups/settings 三表（templates/quick_cmds/history 留 P4/P5 迁移 v2+）；同步 DAO 函数（list/get/create/update/delete/reorder sessions、groups CRUD、delete_group 置 NULL、settings 键值 ON CONFLICT）；AuthType enum（password|key|keyboard_interactive，与 IPC JSON 一致）；id=UUID v4、时间戳=UTC 毫秒、port 默认 22、sort_order=MAX+1
+  - `store/mod.rs`：Db 薄异步方法层（IPC command 直接调用）
+  - lib.rs setup：DB 状态注册——路径 `RUSTSHELL_DATA_DIR` 环境变量 > `app_data_dir`（沙箱禁写 ~/Library，环境变量是沙箱内测试的唯一途径）；初始化失败仅 tracing::error 不阻塞启动
+  - Cargo.toml：`rusqlite = { version = "0.44", features = ["bundled"] }`。注意：PLAN 中"rusqlite 3.x"为笔误， crates.io 最新 0.44（已实测 3.x 不存在）
+  - 单元测试 8 个（内存库）：迁移幂等、会话 CRUD、port 默认 22、更新不存在报错、排序+拖拽重排、分组删除置 NULL、settings 覆写、auth_type 序列化、`Db::with` 异步链路
+  - ✅ **`cargo test --lib` 8/8 通过**（11:16）：迁移幂等、会话 CRUD、port 默认 22、更新不存在报错、排序+拖拽重排、分组删除置 NULL、settings 覆写、auth_type IPC 序列化、`Db::with` 异步链路。修复两处 rusqlite 0.44 API 问题：`InvalidColumnType` 第三参须为 `Type`（改 row_to_session 为 anyhow::Result + 手动行迭代）；`transaction()` 需 `&mut Connection`（DAO 统一 `&Connection`，改 `unchecked_transaction()`）
+  - 遗留警告：store 方法 dead_code（IPC 未接线，P1.2 接线后消失）；`migration_count` 仅测试用
+
+#### P2–P6
+
+⬜ 全部未开始。步骤清单见 PLAN.md §5（P2 2.1–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
