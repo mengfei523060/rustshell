@@ -217,11 +217,25 @@ async fn main() -> Result<()> {
             );
 
             // 清理
-            let mut channel = session.channel_open_session().await?;
+            let channel = session.channel_open_session().await?;
             channel.exec(true, format!("rm -f {path}")).await?;
         }
         Cmd::SftpBench { remote } => {
-            let mut channel = session.channel_open_session().await?;
+            // 准备测试文件（不存在则 dd 生成 100MB；read_to_end 等命令结束，避免与下载竞争）
+            {
+                let mut channel = session.channel_open_session().await?;
+                channel
+                    .exec(
+                        true,
+                        format!("[ -f {remote} ] || dd if=/dev/zero of={remote} bs=1m count=100"),
+                    )
+                    .await?;
+                let mut reader = channel.make_reader();
+                let mut out = Vec::new();
+                reader.read_to_end(&mut out).await?;
+                println!("[spike] SFTP 测试文件就绪：{remote}");
+            }
+            let channel = session.channel_open_session().await?;
             channel.request_subsystem(true, "sftp").await?;
             let sftp = russh_sftp::client::SftpSession::new(channel.into_stream())
                 .await
@@ -296,10 +310,19 @@ async fn keyboard_interactive_auth(
     }
 }
 
-/// 从终端读取密码（spike 简化：行读取、不回显需 stty 配合；产品实现走系统钥匙串，PLAN §2.6）。
+/// 从终端读取密码（stty 关闭回显，读完恢复；产品实现走系统钥匙串，PLAN §2.6）。
 fn read_password() -> Result<String> {
+    let _ = std::process::Command::new("stty")
+        .arg("-echo")
+        .stderr(std::process::Stdio::null())
+        .status();
     eprint!("密码（直接回车用空密码测试失败路径）: ");
     let mut s = String::new();
     std::io::stdin().read_line(&mut s)?;
+    let _ = std::process::Command::new("stty")
+        .arg("echo")
+        .stderr(std::process::Stdio::null())
+        .status();
+    eprintln!();
     Ok(s.trim_end_matches(['\n', '\r']).to_string())
 }

@@ -16,12 +16,13 @@
 - 偏离 1：P0.2 不用 `create-tauri-app`（交互模板与固定布局），改为手工等价骨架以适配 sources/ 分类。
 - 偏离 2（预案）：集成测试原计划 docker sshd；本机无 docker，改用用户提供的测试服务器或开启本机 Remote Login（见阻塞 B1）。
 - 偏离 3（2026-12-20，环境）：会话沙箱禁止写 `~/.cargo`（registry EPERM）且 `~/.npm` 权限异常 → cargo 用 `CARGO_HOME=/Users/dream/ai/shell/.cargo`、npm 用 `--cache=/Users/dream/ai/shell/.npm-cache`（均在工作区内，已验证可行）。后续所有 cargo/npm 命令沿用此约定；`.cargo/`、`.npm-cache/` 在 rustshell 仓库外，不入库。
+- 偏离 4（2026-12-20，环境）：tauri CLI 项目发现要求 `tauri.conf.json` 在 cwd 或其子目录——sources/ 布局（web/ 与 src-tauri/ 兄弟）下从 web/ 运行报 "Couldn't recognize the current folder as a Tauri project"；且 beforeDev/BuildCommand 钩子在 sources/（tauri 目录父目录）执行、无 package.json（ENOENT）→ 已从 tauri.conf.json 移除两钩子；开发态 vite 手动起 + `tauri dev --no-dev-server`（CLI 从 src-tauri/ 运行）；build_app.sh 改为先 `npm run build` 再从 src-tauri/ 调 CLI。
 
 ## 总进度
 
 | 阶段 | 状态 | 进度 |
 |---|---|---|
-| P0 环境与骨架 | 🚧 进行中 | 2/6 |
+| P0 环境与骨架 | 🚧 进行中 | 3/6 |
 | P1 会话+SSH+终端 MVP | ⬜ 未开始 | 0/8 |
 | P2 SFTP 文件管理 | ⬜ 未开始 | 0/8 |
 | P3 监控与网络诊断 | ⬜ 未开始 | 0/6 |
@@ -33,7 +34,7 @@
 
 | # | 项 | 影响 | 状态 |
 |---|---|---|---|
-| B1 | 无真实 SSH 测试服务器：本机 sshd 未开（22 端口关闭）、无 docker | 0.6 spike 无法实跑；P1/P2 集成测试同样受影响 | ⛔ 待用户提供：① 开启本机「远程登录」 ② 测试机 host/账号 ③ 其他方案 |
+| B1 | 无真实 SSH 测试服务器：本机 sshd 未开（22 端口关闭）、无 docker | 0.6 spike 无法实跑；P1/P2 集成测试同样受影响 | ✅ 已解除（2026-12-20 用户开启本机「远程登录」，127.0.0.1:22 可达；spike 用本机账号 dream 实测） |
 
 ## 分步记录
 
@@ -45,15 +46,20 @@
   - cargo 1.100.1 / rustc 1.100.1 / node v26.14.0 / npm 11.21.3 / git 2.54.0 / Xcode CLT ✓
   - macOS 27.2.1（arm64）；crates.io sparse index（index.crates.io）与 registry.npmjs.org 均 200 可达
   - 缺：pnpm（改用 npm）、docker（触发阻塞 B1）
-- ✅ **目录骨架 + git 仓库**（10:49）：`sources/{src-tauri,web,spike,scripts,ci,tests}` 分类目录建立；`git init -b main`（首次 commit 待做，git 身份未配置）
-- 🚧 **0.2 项目脚手架**（10:53 起）
-  - 后端已写：Cargo.toml（tauri 2 / tokio / serde / tracing 等，russh 系 P1 再加）、build.rs、tauri.conf.json（窗口/前端路径/打包配置）、capabilities/default.json（core:default + dialog:default）、main.rs、lib.rs（app_info 命令 + tracing 初始化）
-  - 前端已写：package.json、vite.config.ts（端口 1420）、tsconfig×2、index.html、main.tsx、App.tsx、styles.css、ipc/client.ts
-  - 待办：npm install（xterm/echarts/zustand/monaco 依赖）、cargo check 验证、图标生成（P6 打包前，用 `tauri icon`）
-- 🚧 **0.3 后端模块骨架 + tracing**（10:53）：按 PLAN §2.3 建 21 个模块占位（ipc×8、ssh×3、sftp×3、monitor×3、netdiag×2、store×2）+ state/error/creds/templates/integration，各带实现阶段注释；tracing 写应用日志目录（lib.rs setup）。待 cargo check 验证
-- 🚧 **0.4 四区布局 + IPC 往返**（10:53）：App.tsx 四区骨架（Sidebar│TabBar│工作区│StatusBar）暗色样式；`app_info` command 验证 invoke+serde 往返。待运行时验证
-- 🚧 **0.5 CI 工作流**（10:53）：`sources/ci/ci.yml` 三平台矩阵（cargo check + npm build + cargo test）已写；待 git 推送后移至 `.github/workflows/` 生效
-- 🚧 **0.6 russh spike**（10:53）：`sources/spike/` CLI 骨架已写（check/bench/sftp-bench 三子命令、密码/公钥认证、兼容模式开关占位）；⛔ 实跑受 B1 阻塞；keyboard-interactive 分支与 russh-sftp 会话构造 API 待编译迭代
+- ✅ **目录骨架 + git 仓库**（10:49，11:05 补全）：`sources/{src-tauri,web,spike,scripts,ci,tests}` 分类目录；`git init -b main` + 占位身份（--local：RustShell Dev <rustshell.user@example.com>）+ 2 commits（578ba19 骨架；fix: .gitignore 通用 `target/` + `git rm --cached` 清理误跟踪的 spike/target 1974 文件）。教训：`.gitignore` 初版只写 `sources/src-tauri/target/`，spike 独立 cargo 项目的 target/ 被 add -A 误收
+- ✅ **0.2 项目脚手架**（10:53–11:06）
+  - 后端：Cargo.toml（tauri 2 / tokio / serde / tracing 等，russh 系 P1 再加）、build.rs、tauri.conf.json、capabilities/default.json、main.rs、lib.rs（app_info 命令 + tracing 初始化）
+  - 前端：package.json、vite.config.ts（端口 1420）、tsconfig×2、index.html、main.tsx、App.tsx、styles.css、ipc/client.ts
+  - npm 依赖装好（@xterm/xterm + addon-fit/addon-search、echarts、zustand、monaco、@monaco-editor/react）；`tauri icon` 全套图标生成（icns/ico/PNG 各尺寸/iOS/Android）
+  - src-tauri `cargo check --all-targets` 通过（修复：tauri 2.x `app.path().app_log_dir()` 返回 `Result<PathBuf, Error>`，改 match + stderr 回退）
+- ✅ **0.3 后端模块骨架 + tracing**（10:53–11:06）：按 PLAN §2.3 建 21 个模块占位（ipc×8、ssh×3、sftp×3、monitor×3、netdiag×2、store×2）+ state/error/creds/templates/integration；tracing 写应用日志目录。`cargo check --all-targets` 通过 ✅
+- 🚧 **0.4 四区布局 + IPC 往返**（10:53–11:09）：App.tsx 四区骨架（Sidebar│TabBar│工作区│StatusBar）暗色样式；`app_info` command 验证 invoke+serde 往返。🚧 运行时验证进行中：vite 已起（:1420，终端 pty-1），`tauri dev --no-dev-server` 编译中（pty-3），窗口将自动弹出
+- 🚧 **0.5 CI 工作流**（10:53）：`sources/ci/ci.yml` 三平台矩阵（cargo check + npm build + cargo test）已写；本地 git 已就绪，激活待远端仓库（尚未配置 GitHub remote）
+- 🚧 **0.6 russh spike**（10:53–11:06）
+  - 按 russh 0.66.2 真实 API 重写；`cargo check` / `cargo build --release` 通过（二进制 `sources/spike/target/release/russh-spike`；遗留 2 个 `mut` 冗余警告）
+  - ✅ **失败路径实测**（11:06，本机 127.0.0.1:22 账号 dream）：连接→算法协商（kex=mlkem768x25519-sha256、key=Ed25519、cipher=chacha20-poly1305@openssh.com、mac=hmac-sha2-512-etm@openssh.com）→握手 57ms→空密码被 sshd 拒绝（`AuthResult::Failure` partial_success=false）→错误输出正确
+  - ✅ 代码清理（11:09）：cargo fix 修 2 处 `mut` 冗余；stty 调用加 `stderr(null)` 消除非 tty 噪音；release 重建无警告
+  - 🚧 成功路径待用户在终端 pty-2 输入密码实测 check/bench/sftp-bench；`--compat` 老式算法追加 TODO；keyboard-interactive prompt echo=false 隐藏输入未做
 
 #### P1–P6
 
