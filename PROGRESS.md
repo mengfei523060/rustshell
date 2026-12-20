@@ -388,4 +388,5 @@
 - 链路核查：跟随依赖远端 shell 发 OSC 7（`PROMPT_COMMAND`/precmd 钩子）→ 前端 `registerOscHandler(7)` → `followCwd` → 面板跳转；**钩子默认不安装**，集成对话框状态「未安装（探测到 bash · /home/dream2/.bashrc）」→ 远端从不发 OSC 7，跟随必然无效（非跟随逻辑缺陷）。
 - 即时处置：对话框点「安装钩子」→「已安装：bash · /home/dream2/.bashrc」；**已打开的 shell 仍需 `source ~/.bashrc`（或新标签/重连）才生效**（旧二进制无自动 source）。
 - 代码修复（078542b）：`ipc/integration.rs` 安装成功后自动 `mgr.push_stdin(source <rc>\n)`——当前终端立即生效，终端未开则下次启动 shell 生效；对话框提示文案同步更新。cargo test 142/142、vite build 通过、.app 重建中。
+- 附带修复（8002b16）：状态栏/页脚永停「连接中…」——`ready` 状态事件在 term_open 期间发射、前端 listener 注册晚错过它；新增 `session_state` IPC（ConnState→connecting/ready/error/closed 映射），TerminalView 注册 listener 后补拉一次。FileBrowser 空目录文案区分「连接中…」与「（空目录 · 终端未上报路径）」。
 - 附带观察：`FileBrowser.tsx:377` 面板路径头在 `cwd === null` 时显示「连接中…」——已连接但钩子未装/未 source 时文案误导（待后续优化为显示 SFTP 当前目录）。
