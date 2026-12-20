@@ -55,11 +55,25 @@ pub fn run() {
                 });
             match log_dir {
                 Ok(dir) => {
-                    let file_appender = tracing_appender::rolling::daily(&dir, "rustshell.log");
-                    tracing_subscriber::fmt()
-                        .with_writer(file_appender)
-                        .with_env_filter(env_filter)
-                        .init();
+                    // rolling::daily 在无法创建首个日志文件时会 panic（沙箱下 ~/Library 写被拒，
+                    // 而目录已存在时 create_dir_all 仍返回 Ok）——先用探针文件验证可写性。
+                    let probe = dir.join("rustshell.log.probe");
+                    let writable = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&probe)
+                        .is_ok();
+                    let _ = std::fs::remove_file(&probe);
+                    if writable {
+                        let file_appender = tracing_appender::rolling::daily(&dir, "rustshell.log");
+                        tracing_subscriber::fmt()
+                            .with_writer(file_appender)
+                            .with_env_filter(env_filter)
+                            .init();
+                    } else {
+                        eprintln!("日志目录不可写（{}/…），回退到 stderr", dir.display());
+                        tracing_subscriber::fmt().with_env_filter(env_filter).init();
+                    }
                 }
                 Err(e) => {
                     eprintln!("日志目录不可用（{e}），回退到 stderr");
@@ -89,7 +103,18 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![app_info])
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            // P1.2 会话树
+            ipc::sessions::list_sessions,
+            ipc::sessions::list_groups,
+            ipc::sessions::save_session,
+            ipc::sessions::delete_session,
+            ipc::sessions::reorder_sessions,
+            ipc::sessions::save_group,
+            ipc::sessions::delete_group,
+            ipc::sessions::reorder_groups
+        ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");
 }

@@ -23,7 +23,7 @@
 | 阶段 | 状态 | 进度 |
 |---|---|---|
 | P0 环境与骨架 | 🚧 进行中 | 3/6 |
-| P1 会话+SSH+终端 MVP | 🚧 进行中 | 1/8 |
+| P1 会话+SSH+终端 MVP | 🚧 进行中 | 2/8 |
 | P2 SFTP 文件管理 | ⬜ 未开始 | 0/8 |
 | P3 监控与网络诊断 | ⬜ 未开始 | 0/6 |
 | P4 命令系统 | ⬜ 未开始 | 0/6 |
@@ -72,6 +72,14 @@
   - 单元测试 8 个（内存库）：迁移幂等、会话 CRUD、port 默认 22、更新不存在报错、排序+拖拽重排、分组删除置 NULL、settings 覆写、auth_type 序列化、`Db::with` 异步链路
   - ✅ **`cargo test --lib` 8/8 通过**（11:16）：迁移幂等、会话 CRUD、port 默认 22、更新不存在报错、排序+拖拽重排、分组删除置 NULL、settings 覆写、auth_type IPC 序列化、`Db::with` 异步链路。修复两处 rusqlite 0.44 API 问题：`InvalidColumnType` 第三参须为 `Type`（改 row_to_session 为 anyhow::Result + 手动行迭代）；`transaction()` 需 `&mut Connection`（DAO 统一 `&Connection`，改 `unchecked_transaction()`）
   - 遗留警告：store 方法 dead_code（IPC 未接线，P1.2 接线后消失）；`migration_count` 仅测试用
+
+- 🚧 **1.2 会话树 UI + ConnectDialog 向导**（11:13–11:25，代码完成待目视确认）
+  - 后端 `sources/src-tauri/src/ipc/sessions.rs`：8 个 IPC 命令（list_sessions/list_groups/save_session 按 id 有无分新建更新/delete_session/reorder_sessions/save_group/delete_group/reorder_groups）；`SessionDraft` DTO（camelCase）→ `SessionInput`；错误类型 `Result<T, String>`（tauri 2 的 IpcResponse 要求错误可序列化，anyhow::Error 不行；`{:#}` 保留上下文链；P1.8 再换结构化错误码）
+  - dao.rs 补 `get_group`（save_group 重命名后返回完整 Group 行）；mod.rs 补 `Db::get_group`；lib.rs invoke_handler 注册 8 命令
+  - 前端：`ipc/client.ts` 加 Session/Group/SessionDraft 类型 + 9 个 invoke 封装；`stores/sessions.ts`（zustand：load/saveSession/removeSession/reorder/saveGroup 返回 Group|null/removeGroup/reorderGroups）；`components/session/SessionTree.tsx`（树渲染+右键菜单 CRUD+内联重命名+HTML5 拖拽排序/跨组移动）；`components/session/ConnectDialog.tsx`（新建会话向导：名称/主机/端口/用户/认证方式，密码字段禁用待 1.3 keyring）；App.tsx 侧栏接入 + 状态栏会话数；styles.css 追加树/菜单/模态样式
+  - ✅ 验证：`cargo` 编译通过（仅剩 settings/migration_count 等未接线 dead_code 警告）；前端 `tsc --noEmit` + `npm run build`（vite 6.4.6，157.7 KB js）通过；`tauri dev --no-dev-server` 启动成功——日志「数据库迁移完成：v1」「SQLite 就绪」，窗口运行中（pid 47732）
+  - 🔧 修复：日志初始化在沙箱下仍 panic——`create_dir_all` 对已存在目录返回 Ok 但 `rolling::daily` 创建日志文件被拒即 panic；改为探针文件（OpenOptions append 试探 → 成功才用 rolling appender，失败回退 stderr）
+  - ⏳ 待办：用户目视确认窗口（侧栏会话树 + 新建会话 + 右键菜单 + 拖拽）；cua 截图验证因授权超时未做
 
 #### P2–P6
 

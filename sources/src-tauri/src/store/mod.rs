@@ -55,6 +55,11 @@ impl Db {
         self.with(move |c| dao::create_group(c, &name)).await
     }
 
+    pub async fn get_group(&self, id: &str) -> anyhow::Result<Option<dao::Group>> {
+        let id = id.to_string();
+        self.with(move |c| dao::get_group(c, &id)).await
+    }
+
     pub async fn rename_group(&self, id: &str, name: &str) -> anyhow::Result<()> {
         let id = id.to_string();
         let name = name.to_string();

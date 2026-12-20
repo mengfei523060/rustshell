@@ -248,6 +248,19 @@ pub fn create_group(conn: &Connection, name: &str) -> Result<Group> {
     })
 }
 
+pub fn get_group(conn: &Connection, id: &str) -> Result<Option<Group>> {
+    let mut stmt = conn.prepare("SELECT id, name, sort_order FROM groups WHERE id = ?1")?;
+    let mut rows = stmt.query(params![id])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(Group {
+            id: row.get("id")?,
+            name: row.get("name")?,
+            sort_order: row.get("sort_order")?,
+        })),
+        None => Ok(None),
+    }
+}
+
 pub fn rename_group(conn: &Connection, id: &str, name: &str) -> Result<()> {
     let changed = conn.execute("UPDATE groups SET name = ?2 WHERE id = ?1", params![id, name])?;
     if changed == 0 {

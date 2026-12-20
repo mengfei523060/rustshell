@@ -1,5 +1,5 @@
 // IPC 类型化封装（PLAN §2.5）：与后端 command 一一对应。
-// P0 仅 app_info；其余命令随各阶段实现后在此补全。
+// P0：app_info；P1.2：会话树 CRUD（list/save/delete/reorder + 分组）。
 import { invoke } from "@tauri-apps/api/core";
 
 export interface AppInfo {
@@ -10,3 +10,55 @@ export interface AppInfo {
 }
 
 export const appInfo = () => invoke<AppInfo>("app_info");
+
+// ---- P1.2 会话树 ----
+
+export type AuthType = "password" | "key" | "keyboard_interactive";
+
+export interface Session {
+  id: string;
+  name: string;
+  groupId: string | null;
+  host: string;
+  port: number;
+  userName: string;
+  authType: AuthType;
+  keyPath: string | null;
+  proxyJson: string | null;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Group {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
+/** 会话草稿：id 缺省/空 = 新建；否则按 id 更新（对应后端 save_session）。 */
+export interface SessionDraft {
+  id?: string | null;
+  name: string;
+  groupId?: string | null;
+  host: string;
+  port?: number | null;
+  userName: string;
+  authType: AuthType;
+  keyPath?: string | null;
+  proxyJson?: string | null;
+}
+
+export const listSessions = () => invoke<Session[]>("list_sessions");
+export const listGroups = () => invoke<Group[]>("list_groups");
+export const saveSession = (draft: SessionDraft) =>
+  invoke<Session>("save_session", { draft });
+export const deleteSession = (id: string) =>
+  invoke<void>("delete_session", { id });
+export const reorderSessions = (ids: string[]) =>
+  invoke<void>("reorder_sessions", { ids });
+export const saveGroup = (id: string | null, name: string) =>
+  invoke<Group>("save_group", { id, name });
+export const deleteGroup = (id: string) => invoke<void>("delete_group", { id });
+export const reorderGroups = (ids: string[]) =>
+  invoke<void>("reorder_groups", { ids });
