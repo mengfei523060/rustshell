@@ -34,7 +34,7 @@ const TABLE: Record<string, { title: string; severity: ErrorSeverity; hint: stri
   CONNECT_NO_ROUTE: {
     title: "主机不可达",
     severity: "error",
-    hint: "目标主机无路由或不可达：请确认目标虚拟机/主机已开机、与本机能互通（同一网段或路由可达）后重试",
+    hint: "目标主机无路由或不可达：请确认目标虚拟机/主机已开机、与本机能互通（同一网段或路由可达）后重试；macOS 上若仅本应用不可达，检查 系统设置 → 隐私与安全性 → 本地网络 中本应用的开关（重新构建后可能需重新授权）",
   },
   CONNECT_REFUSED: {
     title: "连接被拒绝",

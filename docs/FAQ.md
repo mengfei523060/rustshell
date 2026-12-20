@@ -37,37 +37,46 @@ xattr -dr com.apple.quarantine /path/to/rustshell.app
 
 或右键 → 打开 → 仍要打开。正式版会做 Developer ID 签名 + 公证（PLAN P6.6），届时不再需要。
 
-## 5. 密码存在哪里？安全吗？
+## 5. macOS 报「No route to host (os error 65)」/ 仅本应用连不上内网主机
+
+shell 里 ping/ssh 都通、只有 RustShell 报 65 时，通常是 macOS「本地网络」隐私权限：
+
+1. 系统设置 → 隐私与安全 → 本地网络：确认 RustShell.app 开关为开。
+2. 重新构建 .app 后二进制哈希变化，可能产生新的授权条目或旧条目失效：把列表里的 RustShell 条目用 − 删除，重启应用重连，在系统弹窗点「允许」。
+3. ad-hoc/未签名分发的应用每次重建都可能需重新授权；Developer ID 签名 + 公证（PLAN P6.6）后一劳永逸。
+4. 若列表无 RustShell 且重连不弹窗：重启 Mac 或注销重登后再试。
+
+## 6. 密码存在哪里？安全吗？
 
 - 会话密码**只存系统钥匙串**（macOS Keychain，service = bundle id），数据库只存会话元数据。
 - 代理密码同样只进钥匙串（条目 `{会话id}:proxy`）。
 - 删除会话会级联清理钥匙串条目。
 - 已知问题：钥匙串条目按会话 id 存储，导出/迁移数据库后需重新录入密码。
 
-## 6. 日志在哪？如何反馈问题？
+## 7. 日志在哪？如何反馈问题？
 
 - 日志目录：`~/Library/Logs/<bundle-id>/rustshell.log.YYYY-MM-DD`（按天滚动）。
 - 设置中心 → 日志区 → **导出日志**：一键把最新日志复制到指定路径，随问题一起反馈。
 - 若日志目录不可写（权限问题），运行日志走 stderr（`cargo tauri dev` 终端可见），此时导出功能会提示无日志文件。
 - 崩溃兜底：panic 时会打印位置与 backtrace 到 stderr 并写入日志（`target: rustshell::panic`）。
 
-## 7. 监控面板没数据 / 服务器很旧
+## 8. 监控面板没数据 / 服务器很旧
 
 - 监控为 **agentless** 设计：纯 SSH 采样 `/proc/stat`、`/proc/meminfo`、`/proc/net/dev`、`df`、`ps`、`ss`/`netstat`，服务器无需安装任何插件。
 - 采样间隔默认 3 秒（设置中心 1–60 秒可调）；首样本只建基线，CPU/网络速率从第二样本起才有数值。
 - 极老系统若无 `ss` 会回退 `netstat`；若 `/proc` 缺失（如某些容器），对应指标显示为空属正常。
 
-## 8. 大文件传输慢 / 中断了怎么办？
+## 9. 大文件传输慢 / 中断了怎么办？
 
 - 下载支持**断点续传**：中断后重新下载会从 `.part` 临时文件的偏移续读，不会从头再来。
 - 目录传输请用**打包传输**（远端 `tar czf -` 流式打包），比逐文件 SFTP 快得多。
 - 传输并发默认 3（设置中心 1–10，重启生效）；带宽有限时调低并发反而更稳。
 
-## 9. Windows / Linux 能用吗？
+## 10. Windows / Linux 能用吗？
 
 当前构建目标为 macOS（.app/.dmg）。Tauri 2 本身跨平台，Windows/Linux 构建在 PLAN 后续阶段补充（CI 已预留矩阵）。
 
-## 10. 数据丢失了怎么恢复？
+## 11. 数据丢失了怎么恢复？
 
 - 会话/分组/模板/历史都在本地 SQLite（`~/Library/Application Support/<bundle-id>/`，可用环境变量 `RUSTSHELL_DATA_DIR` 覆盖），**备份该目录即可备份全部配置**（密码在钥匙串，不随目录迁移）。
 - 数据库按 `PRAGMA user_version` 自动迁移（当前 v3）；降级程序版本会拒绝打开高版本数据库并提示升级。
