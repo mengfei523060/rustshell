@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { useTerminals } from "../../stores/terminals";
 import { useMonitor, type MonitorStatus } from "../../stores/monitor";
 import type { SampleMetrics } from "../../ipc/client";
+import MonitorCharts from "./MonitorCharts";
 
 const STATUS_TEXT: Record<MonitorStatus, string> = {
   idle: "未开始",
@@ -131,7 +132,8 @@ export default function MonitorPanel() {
           {activeId ? "等待首个采样点…" : "打开终端连接会话后显示监控"}
         </div>
       ) : (
-        <>
+        <div className="mon-scroll">
+          <MonitorCharts points={points} />
           <div className="mon-cards">
             <div className="mon-card">
               <div className="mon-card-label">CPU</div>
@@ -255,7 +257,7 @@ export default function MonitorPanel() {
               </table>
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

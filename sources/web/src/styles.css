@@ -1223,3 +1223,41 @@ body {
   text-align: center;
   padding: 12px;
 }
+
+/* ---- P3.4 监控四联曲线 ---- */
+.mon-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.mon-charts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 8px 10px 0;
+}
+
+.mon-chart-cell {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px 2px;
+  min-width: 0;
+}
+
+.mon-chart-title {
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-bottom: 2px;
+}
+
+.mon-chart {
+  height: 110px;
+}
+
+@media (max-width: 900px) {
+  .mon-charts {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
