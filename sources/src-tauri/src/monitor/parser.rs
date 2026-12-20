@@ -72,7 +72,6 @@ impl MemInfo {
 /// 解析 meminfo 片段（只取 grep 出的四键；单位 kB）。
 pub fn parse_meminfo(text: &str) -> Option<MemInfo> {
     let mut info = MemInfo::default();
-    let mut found = 0;
     for line in text.lines() {
         let Some((key, rest)) = line.split_once(':') else {
             continue; // 无冒号的杂行跳过，不中断整体解析
@@ -81,22 +80,10 @@ pub fn parse_meminfo(text: &str) -> Option<MemInfo> {
             continue;
         };
         match key.trim() {
-            "MemTotal" => {
-                info.total_kb = val;
-                found += 1;
-            }
-            "MemAvailable" => {
-                info.available_kb = val;
-                found += 1;
-            }
-            "SwapTotal" => {
-                info.swap_total_kb = val;
-                found += 1;
-            }
-            "SwapFree" => {
-                info.swap_free_kb = val;
-                found += 1;
-            }
+            "MemTotal" => info.total_kb = val,
+            "MemAvailable" => info.available_kb = val,
+            "SwapTotal" => info.swap_total_kb = val,
+            "SwapFree" => info.swap_free_kb = val,
             _ => {}
         }
     }

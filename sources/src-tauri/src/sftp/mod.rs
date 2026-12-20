@@ -23,9 +23,11 @@ use crate::ssh::client::SshHandler;
 ///
 /// `sftp` 以 `Arc` 共享：IPC 层取克隆句柄执行文件操作（并发安全，
 /// 方法均为 `&self`），close 时 drop 克隆不影响在途操作。
+/// `handle` 同样 `Arc` 共享（russh `Handle` 不可 Clone）：P3 监控采样
+/// task 复用数据连接执行合并采样命令包（§2.1「数据连接承载 SFTP + 监控 exec」）。
 pub struct DataConn {
     pub sftp: std::sync::Arc<SftpSession>,
-    pub handle: Handle<SshHandler>,
+    pub handle: std::sync::Arc<Handle<SshHandler>>,
 }
 
 impl DataConn {

@@ -17,13 +17,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use russh::client::Handle as RusshHandle;
 use russh::keys::PublicKey;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Listener, Manager};
 use tokio::sync::mpsc;
 
 use crate::ssh::client::{
-    self, Auth, ConnectParams, HostKeyError, HostKeyPolicy, PendingHostKeySink, Session, SshError,
+    self, Auth, ConnectParams, HostKeyError, HostKeyPolicy, PendingHostKeySink, Session,
+    SshError, SshHandler,
 };
 use crate::ssh::events::{self, SessionEvent};
 use crate::ssh::term_bridge::{self, ChannelWriter, ControlMessage};
@@ -414,7 +416,7 @@ impl SessionManager {
         tracing::info!(host = %session.host, "数据连接（SFTP）已建立");
         Ok(DataConn {
             sftp: std::sync::Arc::new(sftp),
-            handle: sess.handle,
+            handle: Arc::new(sess.handle),
         })
     }
 
@@ -427,6 +429,28 @@ impl SessionManager {
         }
         self.set_data_state(session_id, ConnState::Closed);
         self.emit_data_status(session_id, "closed");
+    }
+
+    /// 监控采样（P3.1，§2.1 数据连接承载「SFTP + 监控 exec」）：
+    /// 取数据连接的共享句柄（`Arc<Handle>`——russh Handle 不可 Clone）。
+    /// 数据连接不存在时先懒建立（与 SFTP 同路径：known_hosts 校验、
+    /// 状态事件推送）；调用方拿到句柄后每轮新开 session channel 执行采样。
+    pub async fn monitor_handle(
+        &self,
+        session: &DbSession,
+    ) -> Result<Arc<RusshHandle<SshHandler>>, SshError> {
+        // 已有数据连接 → 直接取共享句柄
+        if let Some(conn) = self.data_conns.lock().unwrap().get(&session.id) {
+            return Ok(Arc::clone(&conn.handle));
+        }
+        // 懒建立（复用 open_sftp：含 Connecting/Ready 状态迁移与事件）
+        self.open_sftp(session).await?;
+        self.data_conns
+            .lock()
+            .unwrap()
+            .get(&session.id)
+            .map(|conn| Arc::clone(&conn.handle))
+            .ok_or_else(|| SshError::Other("数据连接建立失败".into()))
     }
 
     fn set_data_state(&self, session_id: &str, state: ConnState) {

@@ -111,6 +111,8 @@ pub fn run() {
             app.manage(std::sync::Arc::new(sftp::transfer::TransferManager::new()));
             // P2.4：目录 LRU 缓存（TTL 60s，大目录二次进入秒开）
             app.manage(sftp::cache::DirCache::new());
+            // P3.1：监控采样管理器（Arc 共享给采样 task 与 IPC 命令）
+            app.manage(std::sync::Arc::new(monitor::sampler::Sampler::default()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -162,7 +164,12 @@ pub fn run() {
             // P2.6 目录跟随集成钩子（PLAN §2.5 install_integration + 卸载/状态扩展）
             ipc::integration::integration_install,
             ipc::integration::integration_uninstall,
-            ipc::integration::integration_status
+            ipc::integration::integration_status,
+            // P3.1/P3.3 监控采样（PLAN §2.5：Channel<MonitorEvent> 推送）
+            ipc::monitor::monitor_start,
+            ipc::monitor::monitor_stop,
+            ipc::monitor::monitor_history,
+            ipc::monitor::monitor_clear
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");
