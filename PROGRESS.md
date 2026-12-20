@@ -27,7 +27,7 @@
 | P2 SFTP 文件管理 | 🚧 进行中 | 7/8（2.8 吞吐基准待实测） |
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
-| P5 编辑器与传输完善 | ⬜ 未开始 | 0/4 |
+| P5 编辑器与传输完善 | 🚧 进行中 | 1/4（5.1 完成；5.2–5.4 待） |
 | P6 打磨与发布 | ⬜ 未开始 | 0/9 |
 
 ## 阻塞与风险
@@ -196,7 +196,7 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P4 代码完成（6/6）、P5–P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 进行中（5.1 完成）、P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -272,3 +272,9 @@
   - `CommandInput` 集成：输入框右侧 📁 按钮调出；`onSelect` 回填=追加到当前输入（`cat <选择>` 流程，无内容直接填入）
   - `styles.css` `pathpicker-*` 段 + `cmdinput-path-btn`
   - **P4 命令系统 6/6 完成**（运行时验收 M4 待 GUI/B1）
+- ✅ **5.1 远程文件编辑器（Monaco 懒加载）**（15:01–15:05，代码完成；cargo test 125/125、tsc + vite build 通过）
+  - 后端：`sftp/ops.rs` 追加 `FileContent{content,size,mtime}` + `SaveError`（`Conflict{server/expect mtime,size}` vs `Transport(SshError)`；冲突 → 前端串 `[CONFLICT] …` 前缀，不进错误分类表）+ `read_file`（默认 10 MiB 限流、二进制/非 UTF-8 拒开）+ `write_file`（mtime+size 快照比对 → 不一致报 Conflict；临时文件 `.<name>.rustshell-tmp` 同目录 + `posix_rename` 原子替换）；`ipc/sftp.rs` 新增 `sftp_read_file`/`sftp_write_file`（写成功失效父目录 DirCache）；`lib.rs` 注册；`client.ts` 加 `FileContent` + `sftpReadFile`/`sftpWriteFile` 包装
+  - 前端：`stores/editor.ts`（EditorTarget{sessionId,path,name,mtime,size}；内容不进 store，Monaco 自持 model）；`components/editor/MonacoBox.tsx`（本地 monaco-editor 0.58.0 离线 + `loader.config({monaco})` + 5 类 worker 经 `?worker` 导入；**坑**：monaco 0.58 exports 映射 `./* → esm/vs/*.js`，worker 路径须写 `monaco-editor/editor/editor.worker?worker`（去掉 `esm/vs/` 前缀），否则 Rollup 双重路径解析失败）；`RemoteEditor.tsx`（懒加载 Monaco + 受控 value/nonce 重载 + 扩展名/文件名→语言映射 + Cmd/Ctrl+S capture 拦截 + 脏数据关闭确认 + 冲突对话框「覆盖写入/重新加载/另存为（默认 name.bak）/取消」+ 状态栏 size/mtime/已保存时间）
+  - 集成：`FileBrowser.tsx` 文件双击 → 编辑器打开（目录仍进目录）+ 右键菜单顶部「✏️ 编辑」；`App.tsx` 渲染 `<RemoteEditor/>`（TransferPanel/QuickBar 后）+ 状态栏 P5；`styles.css` `editor-*` 段（`.editor-mask` z-index 1200、`.editor-modal` 92vw×86vh flex 列）
+  - 构建产物：MonacoBox 独立懒加载 chunk 4.25 MB（gzip 1.1 MB）——仅首次打开编辑器加载，不影响启动（P0.2 依赖表「Monaco 懒加载」要求达成）
+  - ⏳ 运行时验收（打开 nginx.conf 编辑保存、冲突弹框、Cmd+S）待 B1/GUI

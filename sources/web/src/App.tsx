@@ -10,6 +10,7 @@ import QuickBar from "./components/commands/QuickBar";
 import CommandInput from "./components/commands/CommandInput";
 import SplitPane from "./components/layout/SplitPane";
 import TransferPanel from "./components/transfers/TransferPanel";
+import RemoteEditor from "./components/editor/RemoteEditor";
 import { useSessions } from "./stores/sessions";
 import { useTerminals } from "./stores/terminals";
 import { useFiles } from "./stores/files";
@@ -240,6 +241,7 @@ export default function App() {
       </div>
       <TransferPanel />
       <QuickBar />
+      <RemoteEditor />
       <footer className="statusbar">
         <span>
           {info ? `${info.platform}/${info.arch}` : "连接后端…"} · 会话{" "}
@@ -253,7 +255,7 @@ export default function App() {
           </span>
         )}
         {(storeError || error) && <span className="status-err">存储/IPC 异常</span>}
-        <span>P4 · PLAN v1.1</span>
+        <span>P5 · PLAN v1.1</span>
       </footer>
     </div>
   );

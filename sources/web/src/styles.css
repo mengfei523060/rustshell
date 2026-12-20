@@ -1841,3 +1841,174 @@ body {
 .pathpicker-err {
   color: var(--err);
 }
+
+/* ==================== P5.1 远程编辑器（PLAN §3.7） ==================== */
+.editor-mask {
+  z-index: 1200;
+}
+.editor-modal {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  width: 92vw;
+  height: 86vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+.editor-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.editor-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 60%;
+}
+.editor-dirty {
+  color: #f9e2af;
+}
+.editor-head button {
+  padding: 4px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.editor-head button:hover {
+  border-color: var(--accent);
+}
+.editor-head button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #11111b;
+  font-weight: 600;
+}
+.editor-head button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.editor-head button:disabled:hover {
+  border-color: var(--border);
+}
+.editor-conflict {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(243, 139, 168, 0.08);
+  flex-shrink: 0;
+}
+.editor-conflict-msg {
+  font-size: 12px;
+  color: var(--err);
+  margin-bottom: 8px;
+}
+.editor-conflict-btns {
+  display: flex;
+  gap: 8px;
+}
+.editor-conflict-btns button {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.editor-conflict-btns button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #11111b;
+  font-weight: 600;
+}
+.editor-saveas {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.editor-saveas input {
+  flex: 1;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+}
+.editor-saveas button {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.editor-saveas button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #11111b;
+}
+.editor-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.editor-loading,
+.editor-loaderr {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--fg-dim);
+  font-size: 13px;
+}
+.editor-loaderr {
+  flex-direction: column;
+  color: var(--err);
+}
+.editor-loaderr button {
+  padding: 4px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+.editor-body > div:last-child {
+  flex: 1;
+  min-height: 0;
+}
+.editor-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--fg-dim);
+  flex-shrink: 0;
+}
+.editor-saveerr {
+  color: var(--err);
+}
+.editor-hint {
+  opacity: 0.7;
+}

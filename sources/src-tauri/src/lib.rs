@@ -157,6 +157,8 @@ pub fn run() {
             ipc::sftp::sftp_mkdir,
             ipc::sftp::sftp_remove,
             ipc::sftp::sftp_rename,
+            ipc::sftp::sftp_read_file,
+            ipc::sftp::sftp_write_file,
             // P2.3 传输队列（上传/下载/队列管理）
             ipc::transfer::sftp_download,
             ipc::transfer::sftp_upload,
