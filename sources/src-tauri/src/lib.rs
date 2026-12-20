@@ -184,6 +184,7 @@ pub fn run() {
             ipc::commands::save_quick,
             ipc::commands::delete_quick,
             ipc::commands::list_history,
+            ipc::commands::add_history,
             ipc::commands::batch_exec,
             ipc::commands::run_template
         ])

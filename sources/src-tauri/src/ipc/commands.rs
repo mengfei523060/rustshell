@@ -111,6 +111,19 @@ pub async fn list_history(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// 显式发送记录（P4.5 补全输入框）：用户经命令输入框提交命令时入库。
+/// 空命令忽略（dao 层兜底）；同会话最近相同命令去重。
+#[tauri::command]
+pub async fn add_history(
+    db: State<'_, Db>,
+    session_id: Option<String>,
+    cmd: String,
+) -> Result<(), String> {
+    db.add_history(session_id.as_deref(), &cmd)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
 // ---- 执行核心 ----
 
 /// 阶段一：并发解析数据连接句柄（懒建立；known_hosts 未确认 → HOSTKEY 错误）。

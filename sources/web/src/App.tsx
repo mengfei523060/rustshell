@@ -7,6 +7,7 @@ import FileBrowser from "./components/files/FileBrowser";
 import MonitorPanel from "./components/monitor/MonitorPanel";
 import CommandPanel from "./components/commands/CommandPanel";
 import QuickBar from "./components/commands/QuickBar";
+import CommandInput from "./components/commands/CommandInput";
 import SplitPane from "./components/layout/SplitPane";
 import TransferPanel from "./components/transfers/TransferPanel";
 import { useSessions } from "./stores/sessions";
@@ -210,6 +211,8 @@ export default function App() {
             快捷
           </button>
         </nav>
+        {/* P4.5 命令补全输入框：三源模糊补全，回车写入活动终端（终端外本地输入） */}
+        <CommandInput />
         {monitorOpen && active ? (
           <SplitPane
             storageKey="rustshell.layout.split"

@@ -508,6 +508,10 @@ export const deleteQuick = (id: string) => invoke<void>("delete_quick", { id });
 export const listHistory = (sessionId?: string | null, limit?: number) =>
   invoke<HistoryItem[]>("list_history", { sessionId, limit });
 
+/** 显式发送记录（P4.5 补全输入框）：用户经命令输入框提交命令时入库。 */
+export const addHistory = (sessionId: string | null, cmd: string) =>
+  invoke<void>("add_history", { sessionId, cmd });
+
 /**
  * 批量执行：对每个选中会话各开 exec 通道并发执行，经 Channel 流式推送
  * stdout/stderr/exit chunk（PLAN §3.8「所有机器 df -h」类运维动作）。
