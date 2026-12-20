@@ -31,7 +31,9 @@ pub async fn term_open(
     let st = mgr.state(&session_id);
     if !matches!(st, ConnState::Authenticated | ConnState::Ready) {
         // 未连接/已关闭/错误态 → （重）连接（含 shell 通道打开）
-        mgr.connect(&session).await.map_err(|e| e.to_string())?;
+        mgr.connect(&session)
+            .await
+            .map_err(|e| e.frontend_message())?;
     }
     mgr.register_stdin_listener(&app, &session_id);
     Ok(())

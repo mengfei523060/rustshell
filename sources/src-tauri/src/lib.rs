@@ -132,6 +132,7 @@ pub fn run() {
             ipc::sessions::conn_states,
             ipc::sessions::confirm_host_key,
             ipc::sessions::reject_host_key,
+            ipc::sessions::pending_host_key,
             // P1.5 终端（PLAN §2.5）
             ipc::terminal::term_open,
             ipc::terminal::term_write,

@@ -57,10 +57,78 @@ pub enum Auth {
 pub enum SshError {
     #[error("SSH 传输错误：{0}")]
     Transport(#[from] russh::Error),
+    /// 认证失败（密码错误/公钥被拒/KI 失败/私钥加载失败）。P1.8 分类：AUTH
+    #[error("{0}")]
+    Auth(String),
     #[error(transparent)]
     HostKey(#[from] HostKeyError),
     #[error("{0}")]
     Other(String),
+}
+
+/// 错误分类（P1.8，PLAN §1.8「错误码 → 中文文案表」）。
+/// 后端只负责给出稳定机器码（[`SshError::code`]）与分类标题；
+/// 前端 `web/src/lib/errors.ts` 维护同表文案/样式，两侧由单测锁定文案同步。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// 连接失败：网络不可达 / KEX 失败 / 超时 / 对端断开
+    Transport,
+    /// 认证失败：密码错误 / 公钥被拒 / KI 失败 / 私钥问题
+    Auth,
+    /// 主机密钥未知（strict 策略拒绝连接）
+    HostKeyUnknown,
+    /// 首次连接：指纹已暂存，等待用户确认（流程步骤，非错误）
+    HostKeyPending,
+    /// 主机密钥变更：疑似中间人攻击（安全告警，最高严重级）
+    HostKeyChanged,
+    /// 其他（含 known_hosts IO、证书不支持等）
+    Other,
+}
+
+impl SshError {
+    /// 机器稳定码（前端分类键；文案可改，码不可改）。
+    pub fn code(&self) -> &'static str {
+        match self.kind() {
+            ErrorKind::Transport => "CONNECT",
+            ErrorKind::Auth => "AUTH",
+            ErrorKind::HostKeyUnknown => "HOSTKEY_UNKNOWN",
+            ErrorKind::HostKeyPending => "HOSTKEY_PENDING",
+            ErrorKind::HostKeyChanged => "HOSTKEY_CHANGED",
+            ErrorKind::Other => "OTHER",
+        }
+    }
+
+    /// 中文分类标题（§1.8 文案表；与前端 errors.ts 同表）。
+    /// 前端按机器码查自己的文案表展示，此方法供单测锁定文案同步
+    /// （改这里必须同步改 errors.ts，error_classification_table 会先红）。
+    #[allow(dead_code)]
+    pub fn zh_title(&self) -> &'static str {
+        match self.kind() {
+            ErrorKind::Transport => "连接失败",
+            ErrorKind::Auth => "认证失败",
+            ErrorKind::HostKeyUnknown => "主机密钥未知",
+            ErrorKind::HostKeyPending => "首次连接，待确认指纹",
+            ErrorKind::HostKeyChanged => "主机密钥变更警告",
+            ErrorKind::Other => "连接错误",
+        }
+    }
+
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            Self::Transport(_) => ErrorKind::Transport,
+            Self::Auth(_) => ErrorKind::Auth,
+            Self::HostKey(HostKeyError::Unknown { .. }) => ErrorKind::HostKeyUnknown,
+            Self::HostKey(HostKeyError::UnknownNew { .. }) => ErrorKind::HostKeyPending,
+            Self::HostKey(HostKeyError::Changed { .. }) => ErrorKind::HostKeyChanged,
+            Self::HostKey(_) | Self::Other(_) => ErrorKind::Other,
+        }
+    }
+
+    /// 前端展示串：`[机器码] 中文消息`。前端 errors.ts 解析 `[CODE]` 前缀分类，
+    /// 无前缀时按键词兜底（老消息/非 SSH 错误）。
+    pub fn frontend_message(&self) -> String {
+        format!("[{}] {}", self.code(), self)
+    }
 }
 
 /// 主机密钥相关错误（PLAN §3.2：不匹配一律拒绝并告警）
@@ -275,7 +343,7 @@ pub async fn connect(params: ConnectParams) -> Result<Session, SshError> {
         }
         Auth::KeyFile { path, passphrase } => {
             let key = keys::load_secret_key(path, passphrase.as_deref()).map_err(|e| {
-                SshError::Other(format!("私钥加载失败 {}：{e}", path.display()))
+                SshError::Auth(format!("私钥加载失败 {}：{e}", path.display()))
             })?;
             handle
                 .authenticate_publickey(
@@ -304,7 +372,7 @@ pub async fn connect(params: ConnectParams) -> Result<Session, SshError> {
             remaining_methods, ..
         } => {
             // MethodSet 为私有类型，仅能 Debug 展示
-            Err(SshError::Other(format!(
+            Err(SshError::Auth(format!(
                 "认证失败，服务器允许的方法：{remaining_methods:?}"
             )))
         }
@@ -327,7 +395,7 @@ async fn keyboard_interactive(
             KeyboardInteractiveAuthResponse::Failure {
                 partial_success, ..
             } => {
-                return Err(SshError::Other(if partial_success {
+                return Err(SshError::Auth(if partial_success {
                     "keyboard-interactive：第一阶段通过，仍需进一步认证（暂不支持 MFA）".into()
                 } else {
                     "keyboard-interactive 认证失败".into()
@@ -581,5 +649,70 @@ mod tests {
             .preferred
             .cipher
             .contains(&russh::cipher::CHACHA20_POLY1305));
+    }
+
+    // ---- P1.8 错误分类表（§1.8 验收：手工构造四类错误逐一验证）----
+    // 这些断言同时锁定后端文案：前端 web/src/lib/errors.ts 的兜底关键词
+    // 匹配依赖这些文案片段，改文案必须同步改前端。
+
+    #[test]
+    fn error_classification_table() {
+        // ① 连接失败（传输层）
+        let e = SshError::Transport(russh::Error::KexInit);
+        assert_eq!(e.kind(), ErrorKind::Transport);
+        assert_eq!(e.code(), "CONNECT");
+        assert_eq!(e.zh_title(), "连接失败");
+        assert!(e.frontend_message().starts_with("[CONNECT] "));
+
+        // ② 认证失败（密码被拒 / 私钥加载失败 / KI 失败）
+        let e = SshError::Auth("认证失败，服务器允许的方法：[password]".into());
+        assert_eq!(e.kind(), ErrorKind::Auth);
+        assert_eq!(e.code(), "AUTH");
+        assert_eq!(e.zh_title(), "认证失败");
+        assert!(e.to_string().contains("认证失败"));
+
+        // ③ 主机密钥变更（疑似中间人，安全告警）
+        let e = SshError::HostKey(HostKeyError::Changed {
+            host: "example.com".into(),
+            port: 22,
+            line: 3,
+        });
+        assert_eq!(e.kind(), ErrorKind::HostKeyChanged);
+        assert_eq!(e.code(), "HOSTKEY_CHANGED");
+        assert_eq!(e.zh_title(), "主机密钥变更警告");
+        assert!(e.to_string().contains("疑似中间人攻击"));
+
+        // ④ 首连待确认指纹（流程步骤，非错误）
+        let e = SshError::HostKey(HostKeyError::UnknownNew {
+            host: "example.com".into(),
+            port: 2222,
+            fingerprint: "SHA256:abc".into(),
+            algorithm: "ssh-ed25519".into(),
+        });
+        assert_eq!(e.kind(), ErrorKind::HostKeyPending);
+        assert_eq!(e.code(), "HOSTKEY_PENDING");
+        assert!(e.to_string().contains("等待用户确认"));
+
+        // ⑤ strict 策略未知主机
+        let e = SshError::HostKey(HostKeyError::Unknown {
+            host: "example.com".into(),
+            port: 22,
+            fingerprint: "SHA256:abc".into(),
+            algorithm: "ssh-ed25519".into(),
+        });
+        assert_eq!(e.kind(), ErrorKind::HostKeyUnknown);
+        assert_eq!(e.code(), "HOSTKEY_UNKNOWN");
+
+        // ⑥ 其他（known_hosts IO / 证书不支持 / 兜底）
+        let e = SshError::HostKey(HostKeyError::Io("permission denied".into()));
+        assert_eq!(e.kind(), ErrorKind::Other);
+        assert_eq!(e.code(), "OTHER");
+    }
+
+    #[test]
+    fn frontend_message_carries_code_prefix() {
+        // 前端解析契约：`[CODE] 消息`（errors.ts parseError 依赖）
+        let msg = SshError::Auth("密码错误".into()).frontend_message();
+        assert_eq!(msg, "[AUTH] 密码错误");
     }
 }

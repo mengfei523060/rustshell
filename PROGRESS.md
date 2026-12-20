@@ -97,7 +97,15 @@
   - `lib.rs` setup：`app.manage(ssh::manager::SessionManager::default())`（DB 失败也可用）
   - ✅ **`cargo test --lib` 24/24 通过**（新增 14：client 9——match/accept-new 暂存后确认/strict 拒绝/off 放行/changed 拒绝/非标端口 [host]:port/指纹格式/keepalive 配置/兼容模式；manager 5——状态机默认与迁移/Error 记录/pending 往返/confirm 无记录报错/disconnect 幂等）；`cargo check --all-targets` 零错误（前向 API 加 `#[allow(dead_code)]` 注明 P1.5/P2 使用）
   - 🔧 修复记录：`russh::Preferred` 在 crate 根不在 client 模块；`TRIPLE_DES_CBC` 被 `cipher-3des` feature 门控（默认不可用→从兼容列表移除）；闭包内 `.await` → 模块级 `async fn keyring_get`；`do_connect` 返回 Session 被 move → 改 `Result<(),SshError>`；**ssh-key 0.7.1 `PublicKey` PartialEq 派生含 comment**——known_hosts 解析只取 base64 注释必丢，测试密钥带注释会假报 KeyChanged（生产无此问题：服务器推送与记录均无注释）
-  - ⏳ 待办：① 真实服务器 test_connection 成功/失败路径实测（等用户提供测试服务器，阻塞项 B1）；② 前端指纹确认框 UI 接线（confirm/reject IPC 已就绪）；③ ConnectDialog「连接」按钮 → connect_session 全链路（P1.5 term_bridge 完成后联调）
+  - ✅ 前端接线完成（12:47–12:50，见 P1.4b）；⏳ 仅剩：真实服务器 test_connection 成功/失败路径实测（等用户提供测试服务器，阻塞项 B1）
+- ✅ **1.4b 前端指纹确认框 + 连接链路接线**（12:47–12:50）
+  - `sources/web/src/components/session/HostKeyConfirmDialog.tsx`（新增）：首连指纹确认模态框——host:port + 算法 + `SHA256:` 指纹展示、中间人攻击警示文案；「确认并保存」→ confirmHostKey（落盘 known_hosts）+ onConfirmed 回调（恢复被中断的连接/测试动作）；「拒绝」→ rejectHostKey（丢弃暂存公钥）
+  - `sources/web/src/components/session/ConnectDialog.tsx`（扩展）：新增「测试连接」按钮（test_connection 草稿探测：成功显示延迟 ms；失败按错误分类展示标题+详情+建议；首连 pending → 弹指纹确认框 → 确认后自动重测）；新增「保存并连接」主按钮（persist 保存+凭据入钥匙串 → connect_session → HOSTKEY_PENDING 时取 pending_host_key 弹确认框 → 确认后自动重连 → openTab 打开终端标签）；validate 改判别联合 `{ok:true,port}|{ok:false,error}`（TS 收窄）
+  - `sources/web/src/components/terminal/TerminalView.tsx`（扩展）：term_open 失败 HOSTKEY_PENDING → 查会话 host/port → pendingHostKey → 弹确认框 → 确认后重试 term_open（startRef 重入）；错误条改用 parseError 分类展示（标题+详情+建议；security 级红框）
+  - `sources/web/src/ipc/client.ts`（追加）：ConnState/HostKeyInfo/TestResult/TestDraft 类型 + 8 封装（testConnection/connectSession/disconnectSession/reconnectSession/connStates/confirmHostKey/rejectHostKey/pendingHostKey）
+  - `src-tauri/src/ipc/sessions.rs`（追加）：`pending_host_key` 命令（前端确认框数据源；lib.rs 注册）
+  - `sources/web/src/styles.css`：hostkey-* 指纹框样式 + form-ok/form-err-detail/form-err-hint/form-err.security + terminal-error-detail
+  - ✅ `cargo test --lib` 37/37 通过、`cargo check --all-targets` 零警告、`tsc --noEmit` + `vite build` 通过；tauri dev watcher 自动重建运行最新代码（pid 78649）
 
 - ✅ **1.5 term_bridge（PTY/读循环/UTF-8 carry/聚合）**（12:10–12:38，代码完成+35/35 单测通过零警告；运行时待 P1.6 前端联调）
   - `sources/src-tauri/src/ssh/term_bridge.rs`（整体重写，旧版有致命 bug）：旧版 `buf.extend_from_within(0..n)` 对空 buf 不追加任何数据（BytesMut 该方法是从自身内部复制）→ 读循环丢光全部输出，且双 DrainSignal、无意义断言 `|| true`——已删除重写
@@ -117,6 +125,15 @@
   - `styles.css`：terminal-wrap/terminal-host/错误条/标签状态点/状态栏连接色；`.workspace-term` 去内边距让 xterm 占满
   - ✅ `tsc --noEmit` + `npm run build` 通过（498 KB js / gzip 138 KB，xterm+monaco+echarts 全量打包——P5 做 Monaco 懒加载）
   - ⏳ 待办：tauri dev 运行时验证（窗口/标签/终端渲染）；真实 SSH 会话端到端（阻塞 B1 等测试服务器）
+
+- ✅ **1.8 错误体验（错误码 → 中文文案表）**（12:45–12:50）
+  - 契约：后端 `SshError::frontend_message()` 产出 `[机器码] 中文消息`（如 `[AUTH] 认证失败，服务器允许的方法：…`）；前端 `parseError()` 解析前缀分类，无前缀按键词兜底
+  - `src-tauri/src/ssh/client.rs`：`SshError` 新增 `Auth(String)` 变体（原三处认证失败 Other → Auth：私钥加载失败/服务器拒绝全部方法/KI 失败）；新增 `ErrorKind{Transport,Auth,HostKeyUnknown,HostKeyPending,HostKeyChanged,Other}` + `kind()`/`code()`（CONNECT/AUTH/HOSTKEY_UNKNOWN/HOSTKEY_PENDING/HOSTKEY_CHANGED/OTHER，机器码稳定、文案可改）/`zh_title()`（#[allow(dead_code)]：单测文案同步锚点）/`frontend_message()`
+  - 错误转换点统一走 `frontend_message()`：manager.rs 3 处（test 失败/open_shell 失败/connect 失败）+ ipc/sessions.rs（connect/reconnect_session）+ ipc/terminal.rs（term_open）
+  - `sources/web/src/lib/errors.ts`（新增）：文案表 TABLE（6 码：标题/严重级/用户建议）；ErrorSeverity=info/warning/error/security（HOSTKEY_CHANGED=security 红框警示疑似中间人）；KEYWORD_FALLBACK 4 正则兜底（老消息/非 SSH 错误）；`parseError`/`errorSummary`
+  - 前端展示接入：ConnectDialog 测试结果（成功绿色+延迟 / 失败分类标题+详情+建议 / security 红框）、TerminalView 错误条、HostKeyConfirmDialog 警示文案
+  - ✅ 验收（PLAN §1.8「手工构造四类错误逐一验证」）：`cargo test` 37/37（新增 `error_classification_table` 六类断言 + `frontend_message_carries_code_prefix` 格式锁定）；`cargo check --all-targets` 零警告；`tsc --noEmit` + `vite build` 通过
+  - ⏳ 待办：真实服务器四类错误端到端目视验证（阻塞 B1）
 
 #### P2–P6
 

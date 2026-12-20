@@ -1,5 +1,5 @@
 // IPC 类型化封装（PLAN §2.5）：与后端 command 一一对应。
-// P0：app_info；P1.2：会话树 CRUD（list/save/delete/reorder + 分组）。
+// P0：app_info；P1.2：会话树 CRUD；P1.3：凭据；P1.4：连接核心；P1.5：终端。
 import { invoke } from "@tauri-apps/api/core";
 
 export interface AppInfo {
@@ -85,3 +85,61 @@ export const termResize = (sessionId: string, cols: number, rows: number) =>
   invoke<void>("term_resize", { sessionId, cols, rows });
 export const termClose = (sessionId: string) =>
   invoke<void>("term_close", { sessionId });
+
+// ---- P1.4 连接核心 ----
+// 错误消息契约：SSH 类错误带 `[机器码]` 前缀（lib/errors.ts parseError 分类）。
+
+/** 与后端 ConnState 对应（ssh/manager.rs） */
+export type ConnState =
+  | "Disconnected"
+  | "Connecting"
+  | "Authenticated"
+  | "Ready"
+  | "Closed"
+  | { Error: { message: string } }
+  | { Reconnecting: { attempt: number } };
+
+/** 与后端 HostKeyInfo 对应 */
+export interface HostKeyInfo {
+  known: boolean;
+  pending: boolean;
+  fingerprint: string | null;
+  algorithm: string | null;
+}
+
+/** 与后端 TestResult 对应（ssh/manager.rs） */
+export interface TestResult {
+  ok: boolean;
+  latencyMs: number;
+  error: string | null;
+  hostKey: HostKeyInfo;
+}
+
+/** 与后端 TestDraft 对应：sessionId 或草稿字段二选一 */
+export interface TestDraft {
+  sessionId?: string | null;
+  host?: string | null;
+  port?: number | null;
+  userName?: string | null;
+  authType?: AuthType | null;
+  keyPath?: string | null;
+  /** 一次性密码（向导「测试」按钮）：不落盘、不回显 */
+  password?: string | null;
+}
+
+export const testConnection = (draft: TestDraft) =>
+  invoke<TestResult>("test_connection", { draft });
+export const connectSession = (id: string) =>
+  invoke<ConnState>("connect_session", { id });
+export const disconnectSession = (id: string) =>
+  invoke<void>("disconnect_session", { id });
+export const reconnectSession = (id: string) =>
+  invoke<ConnState>("reconnect_session", { id });
+export const connStates = () =>
+  invoke<Record<string, ConnState>>("conn_states");
+export const confirmHostKey = (host: string, port: number) =>
+  invoke<void>("confirm_host_key", { host, port });
+export const rejectHostKey = (host: string, port: number) =>
+  invoke<void>("reject_host_key", { host, port });
+export const pendingHostKey = (host: string, port: number) =>
+  invoke<HostKeyInfo | null>("pending_host_key", { host, port });

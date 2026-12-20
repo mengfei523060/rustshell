@@ -371,7 +371,7 @@ impl SessionManager {
                 TestResult {
                     ok: false,
                     latency_ms,
-                    error: Some(e.to_string()),
+                    error: Some(e.frontend_message()),
                     host_key: HostKeyInfo {
                         known: false,
                         pending: false,
@@ -411,7 +411,7 @@ impl SessionManager {
                 self.errors.lock().unwrap().remove(&session_id);
                 // P1.5：认证成功后立即打开 shell 通道（终端常驻，§2.1）
                 if let Err(e) = self.open_shell(&session_id, &session).await {
-                    let message = e.to_string();
+                    let message = e.frontend_message();
                     self.errors
                         .lock()
                         .unwrap()
@@ -434,7 +434,7 @@ impl SessionManager {
                             .insert((host.to_string(), port), key);
                     }
                 }
-                let message = e.to_string();
+                let message = e.frontend_message();
                 self.errors
                     .lock()
                     .unwrap()

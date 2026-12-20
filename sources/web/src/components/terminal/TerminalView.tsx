@@ -10,7 +10,10 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
-import { termOpen, termResize } from "../../ipc/client";
+import { pendingHostKey, termOpen, termResize } from "../../ipc/client";
+import { parseError } from "../../lib/errors";
+import { useSessions } from "../../stores/sessions";
+import { HostKeyConfirmDialog, type HostKeyPrompt } from "../session/HostKeyConfirmDialog";
 import {
   encodeStdin,
   sessionEventName,
@@ -50,6 +53,10 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
   const [error, setError] = useState<string | null>(null);
   const setStatusStore = useTerminals((s) => s.setStatus);
   const setCwdStore = useTerminals((s) => s.setCwd);
+  /** P1.4：首连指纹确认框（term_open 返回 HOSTKEY_PENDING 时弹出） */
+  const [hkPrompt, setHkPrompt] = useState<HostKeyPrompt | null>(null);
+  /** 指纹确认后重试连接（effect 内 start 的引用） */
+  const startRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -97,10 +104,13 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
       return true;
     });
 
-    void (async () => {
+    const start = () => {
+      void (async () => {
       try {
+        setError(null);
         await termOpen(sessionId);
         if (disposed) return;
+        if (unlisten) void unlisten();
         unlisten = await listen<SessionEvent>(
           sessionEventName(sessionId),
           (ev) => {
@@ -117,12 +127,36 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
           },
         );
       } catch (e) {
+        if (disposed) return;
+        const msg = String(e);
+        const info = parseError(msg);
+        if (info.code === "HOSTKEY_PENDING") {
+          // 首连待确认指纹：取暂存公钥 → 弹确认框 → 确认后重试 term_open
+          const sess = useSessions
+            .getState()
+            .sessions.find((s) => s.id === sessionId);
+          const hk = sess
+            ? await pendingHostKey(sess.host, sess.port)
+            : null;
+          if (!disposed && hk?.pending && hk.fingerprint && hk.algorithm) {
+            setHkPrompt({
+              host: sess!.host,
+              port: sess!.port,
+              fingerprint: hk.fingerprint,
+              algorithm: hk.algorithm,
+            });
+            return;
+          }
+        }
         if (!disposed) {
           setError(String(e));
           setStatusStore(sessionId, "error");
         }
       }
-    })();
+      })();
+    };
+    startRef.current = start;
+    start();
 
     const ro = new ResizeObserver(() => {
       if (!disposed) {
@@ -148,12 +182,24 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
   return (
     <div className="terminal-wrap">
       {error && (
-        <div className="terminal-error">
-          终端打开失败：{error}
-          <span className="terminal-error-hint">（检查会话配置或服务器状态后重新打开标签）</span>
+        <div
+          className={`terminal-error${
+            parseError(error).severity === "security" ? " security" : ""
+          }`}
+        >
+          <strong>{parseError(error).title}</strong>
+          <span className="terminal-error-detail">{parseError(error).detail}</span>
+          <span className="terminal-error-hint">（{parseError(error).hint}）</span>
         </div>
       )}
       <div className="terminal-host" ref={containerRef} />
+      {hkPrompt && (
+        <HostKeyConfirmDialog
+          prompt={hkPrompt}
+          onConfirmed={() => startRef.current?.()}
+          onClose={() => setHkPrompt(null)}
+        />
+      )}
     </div>
   );
 }

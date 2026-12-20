@@ -1,8 +1,21 @@
-// 连接向导（P1.2/P1.3，PLAN §5 步骤 1.2/1.3）：主机/端口/用户/认证方式/密钥选择。
+// 连接向导（P1.2/P1.3/P1.4，PLAN §5 步骤 1.2/1.3/1.4）：主机/端口/用户/认证方式/密钥选择。
 // P1.3：密码只进系统钥匙串（set_credential 一次性写入），绝不落库、绝不回显。
+// P1.4：「测试连接」探测（含首连指纹确认框）；「保存并连接」直连并打开终端标签。
 import { useEffect, useState } from "react";
-import { hasCredential, setCredential, type AuthType, type Session } from "../../ipc/client";
+import {
+  connectSession,
+  hasCredential,
+  pendingHostKey,
+  setCredential,
+  testConnection,
+  type AuthType,
+  type Session,
+  type TestResult,
+} from "../../ipc/client";
+import { parseError } from "../../lib/errors";
 import { useSessions } from "../../stores/sessions";
+import { useTerminals } from "../../stores/terminals";
+import { HostKeyConfirmDialog, type HostKeyPrompt } from "./HostKeyConfirmDialog";
 
 export interface ConnectDialogProps {
   open: boolean;
@@ -47,6 +60,13 @@ const fromSession = (s: Session): FormState => ({
   password: "",
 });
 
+/** 测试结果展示状态 */
+type TestView =
+  | { kind: "idle" }
+  | { kind: "busy" }
+  | { kind: "ok"; latencyMs: number }
+  | { kind: "fail"; message: string };
+
 export default function ConnectDialog({
   open,
   initial,
@@ -55,17 +75,31 @@ export default function ConnectDialog({
 }: ConnectDialogProps) {
   const groups = useSessions((s) => s.groups);
   const saveSession = useSessions((s) => s.saveSession);
+  const openTab = useTerminals((s) => s.openTab);
   const [form, setForm] = useState<FormState>(emptyForm(defaultGroupId));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   /** 编辑已有会话时：钥匙串里是否已存密码（仅存在性，不回显内容） */
   const [hasPwd, setHasPwd] = useState(false);
+  // ---- P1.4：测试连接 / 指纹确认 / 保存并连接 ----
+  const [testView, setTestView] = useState<TestView>({ kind: "idle" });
+  const [hostKeyPrompt, setHostKeyPrompt] = useState<HostKeyPrompt | null>(null);
+  /** 指纹确认后要恢复的动作（重新测试 or 保存并连接） */
+  const [resumeAfterConfirm, setResumeAfterConfirm] = useState<
+    "test" | "saveAndConnect" | null
+  >(null);
+  /** 保存并连接流程中已保存的会话（指纹确认后直接重连用） */
+  const [pendingConnect, setPendingConnect] = useState<Session | null>(null);
 
   useEffect(() => {
     if (open) {
       setForm(initial ? fromSession(initial) : emptyForm(defaultGroupId));
       setErr(null);
       setHasPwd(false);
+      setTestView({ kind: "idle" });
+      setHostKeyPrompt(null);
+      setPendingConnect(null);
+      setResumeAfterConfirm(null);
       if (initial) {
         hasCredential(initial.id)
           .then(setHasPwd)
@@ -79,17 +113,70 @@ export default function ConnectDialog({
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
 
-  const submit = async () => {
-    if (!form.name.trim()) return setErr("请填写会话名称");
-    if (!form.host.trim()) return setErr("请填写主机地址");
-    if (!form.userName.trim()) return setErr("请填写用户名");
+  /** 校验表单（必填项）；ok=false 带错误文案，ok=true 带端口 */
+  const validate = (): { ok: true; port: number } | { ok: false; error: string } => {
+    if (!form.name.trim()) return { ok: false, error: "请填写会话名称" };
+    if (!form.host.trim()) return { ok: false, error: "请填写主机地址" };
+    if (!form.userName.trim()) return { ok: false, error: "请填写用户名" };
     const port = Number(form.port || 22);
     if (!Number.isInteger(port) || port < 1 || port > 65535)
-      return setErr("端口须为 1–65535 的整数");
+      return { ok: false, error: "端口须为 1–65535 的整数" };
     if (form.authType === "key" && !form.keyPath.trim())
-      return setErr("公钥认证需要填写私钥文件路径");
+      return { ok: false, error: "公钥认证需要填写私钥文件路径" };
+    return { ok: true, port };
+  };
 
-    setBusy(true);
+  /** 组装探测草稿：已保存会话传 sessionId（密码走钥匙串）；新会话传字段+一次性密码 */
+  const testDraft = () => ({
+    sessionId: initial?.id ?? null,
+    host: form.host.trim(),
+    port: Number(form.port || 22),
+    userName: form.userName.trim(),
+    authType: form.authType,
+    keyPath: form.authType === "key" ? form.keyPath.trim() : null,
+    password: form.password || null,
+  });
+
+  /** 展示测试结果；首连 pending → 弹指纹确认框 */
+  const showTestResult = async (r: TestResult) => {
+    if (r.ok) {
+      setTestView({ kind: "ok", latencyMs: r.latencyMs });
+      return;
+    }
+    if (r.hostKey.pending && r.hostKey.fingerprint && r.hostKey.algorithm) {
+      setTestView({ kind: "idle" });
+      setHostKeyPrompt({
+        host: form.host.trim(),
+        port: Number(form.port || 22),
+        fingerprint: r.hostKey.fingerprint,
+        algorithm: r.hostKey.algorithm,
+      });
+      return;
+    }
+    setTestView({ kind: "fail", message: r.error ?? "未知错误" });
+  };
+
+  const runTest = async () => {
+    const v = validate();
+    if (!v.ok) return setErr(v.error);
+    setErr(null);
+    setTestView({ kind: "busy" });
+    try {
+      const r = await testConnection(testDraft());
+      await showTestResult(r);
+    } catch (e) {
+      setTestView({ kind: "fail", message: String(e) });
+    }
+  };
+
+  /** 保存会话 + 凭据（返回 saved session 或 null） */
+  const persist = async (): Promise<Session | null> => {
+    const v = validate();
+    if (!v.ok) {
+      setErr(v.error);
+      return null;
+    }
+    const port = v.port;
     setErr(null);
     const saved = await saveSession({
       id: initial?.id ?? null,
@@ -103,22 +190,90 @@ export default function ConnectDialog({
       proxyJson: initial?.proxyJson ?? null,
     });
     if (!saved) {
-      setBusy(false);
       setErr("保存失败，详见状态栏错误信息");
-      return;
+      return null;
     }
     // P1.3：密码只进钥匙串。留空 = 保留已存密码（编辑时）；新建时留空则无密码。
     if (form.password && form.authType !== "key") {
       try {
         await setCredential(saved.id, form.password);
       } catch (e) {
-        setBusy(false);
         setErr(`会话已保存，但密码写入钥匙串失败：${String(e)}`);
-        return;
+        return null;
       }
     }
+    return saved;
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    const saved = await persist();
     setBusy(false);
-    onClose();
+    if (saved) onClose();
+  };
+
+  /** 保存并连接（P1.4）：保存 → connect →（首连指纹确认 → 重试）→ 打开终端标签 */
+  const saveAndConnect = async () => {
+    setBusy(true);
+    const saved = await persist();
+    if (!saved) {
+      setBusy(false);
+      return;
+    }
+    try {
+      await connectSession(saved.id);
+      openTab(saved.id, saved.name);
+      onClose();
+    } catch (e) {
+      const msg = String(e);
+      const info = parseError(msg);
+      if (info.code === "HOSTKEY_PENDING") {
+        // 首连待确认：取暂存指纹 → 弹确认框 → 用户确认后重试
+        const hk = await pendingHostKey(saved.host, saved.port);
+        setBusy(false);
+        if (hk?.pending && hk.fingerprint && hk.algorithm) {
+          setPendingConnect(saved);
+          setResumeAfterConfirm("saveAndConnect");
+          setHostKeyPrompt({
+            host: saved.host,
+            port: saved.port,
+            fingerprint: hk.fingerprint,
+            algorithm: hk.algorithm,
+          });
+        } else {
+          setErr(msg);
+        }
+        return;
+      }
+      setBusy(false);
+      setErr(msg);
+    }
+  };
+
+  /** 指纹确认框确认后的恢复动作 */
+  const onHostKeyConfirmed = async () => {
+    const action = resumeAfterConfirm;
+    setResumeAfterConfirm(null);
+    if (action === "test") {
+      await runTest();
+    } else if (action === "saveAndConnect") {
+      const sess = pendingConnect;
+      if (!sess) {
+        setErr("会话状态丢失，请重新保存并连接");
+        return;
+      }
+      setBusy(true);
+      try {
+        await connectSession(sess.id);
+        openTab(sess.id, sess.name);
+        setPendingConnect(null);
+        onClose();
+      } catch (e) {
+        setErr(String(e));
+      } finally {
+        setBusy(false);
+      }
+    }
   };
 
   return (
@@ -214,15 +369,44 @@ export default function ConnectDialog({
           )}
         </div>
         {err && <div className="form-err">{err}</div>}
+        {testView.kind === "ok" && (
+          <div className="form-ok">连接成功（{testView.latencyMs} ms）</div>
+        )}
+        {testView.kind === "fail" && (
+          <div className={`form-err${parseError(testView.message).severity === "security" ? " security" : ""}`}>
+            <strong>{parseError(testView.message).title}</strong>
+            <span className="form-err-detail">{testView.message}</span>
+            <div className="form-err-hint">{parseError(testView.message).hint}</div>
+          </div>
+        )}
         <div className="modal-actions">
           <button onClick={onClose} disabled={busy}>
             取消
           </button>
-          <button className="primary" onClick={submit} disabled={busy}>
+          <button
+            onClick={runTest}
+            disabled={busy || testView.kind === "busy"}
+          >
+            {testView.kind === "busy" ? "测试中…" : "测试连接"}
+          </button>
+          <button onClick={submit} disabled={busy}>
             {busy ? "保存中…" : "保存"}
+          </button>
+          <button className="primary" onClick={saveAndConnect} disabled={busy}>
+            {busy ? "连接中…" : "保存并连接"}
           </button>
         </div>
       </div>
+      {hostKeyPrompt && (
+        <HostKeyConfirmDialog
+          prompt={hostKeyPrompt}
+          onConfirmed={onHostKeyConfirmed}
+          onClose={() => {
+            setHostKeyPrompt(null);
+            setResumeAfterConfirm(null);
+          }}
+        />
+      )}
     </div>
   );
 }

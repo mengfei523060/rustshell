@@ -4,7 +4,7 @@
 //! 错误类型用 String（tauri 2 要求 IpcResponse 错误可序列化，anyhow::Error 不行）；
 //! P1.8 会换成结构化错误码 + 中文文案表。
 
-use crate::ssh::manager::{ConnState, SessionManager, TestResult, TestTarget};
+use crate::ssh::manager::{ConnState, HostKeyInfo, SessionManager, TestResult, TestTarget};
 use crate::store::{AuthType, Db, Group, Session, SessionInput};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -199,7 +199,9 @@ pub async fn connect_session(
         .await
         .map_err(err)?
         .ok_or_else(|| format!("会话不存在：{id}"))?;
-    mgr.connect(&sess).await.map_err(|e| e.to_string())?;
+    mgr.connect(&sess)
+        .await
+        .map_err(|e| e.frontend_message())?;
     Ok(mgr.state(&id))
 }
 
@@ -222,7 +224,9 @@ pub async fn reconnect_session(
         .await
         .map_err(err)?
         .ok_or_else(|| format!("会话不存在：{id}"))?;
-    mgr.reconnect(&sess).await.map_err(|e| e.to_string())?;
+    mgr.reconnect(&sess)
+        .await
+        .map_err(|e| e.frontend_message())?;
     Ok(mgr.state(&id))
 }
 
@@ -252,4 +256,15 @@ pub async fn reject_host_key(
 ) -> Result<(), String> {
     mgr.reject_host_key(&host, port);
     Ok(())
+}
+
+/// 查询待确认的服务器指纹（前端指纹确认框数据源；P1.4 收尾）。
+/// 连接失败（HOSTKEY_PENDING）后，前端以会话的 host/port 查询指纹并弹确认框。
+#[tauri::command]
+pub async fn pending_host_key(
+    mgr: State<'_, SessionManager>,
+    host: String,
+    port: u16,
+) -> Result<Option<HostKeyInfo>, String> {
+    Ok(mgr.pending_host_key(&host, port))
 }

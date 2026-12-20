@@ -551,3 +551,78 @@ body {
 .terminal-host .xterm {
   user-select: text;
 }
+
+/* ---- P1.4 指纹确认框 + P1.8 错误分类展示 ---- */
+.hostkey-target {
+  font-family: var(--mono, monospace);
+  font-size: 14px;
+  margin: 0 0 8px;
+  color: var(--fg);
+}
+
+.hostkey-warn {
+  font-size: 12px;
+  color: var(--fg-dim);
+  line-height: 1.6;
+  margin: 0 0 12px;
+}
+
+.hostkey-fingerprint {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.hostkey-fingerprint dt {
+  color: var(--fg-dim);
+}
+
+.hostkey-fingerprint dd {
+  margin: 0;
+  color: var(--fg);
+  word-break: break-all;
+}
+
+.hostkey-fingerprint dd.mono {
+  font-family: var(--mono, monospace);
+}
+
+.form-ok {
+  color: var(--ok);
+  font-size: 12px;
+  margin-top: 10px;
+}
+
+.form-err-detail {
+  display: block;
+  margin-top: 4px;
+  word-break: break-all;
+  opacity: 0.85;
+}
+
+.form-err-hint {
+  margin-top: 4px;
+  opacity: 0.7;
+}
+
+.form-err.security {
+  border: 1px solid var(--err);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.terminal-error-detail {
+  margin-left: 6px;
+  word-break: break-all;
+  opacity: 0.85;
+}
+
+.terminal-error.security {
+  border-color: var(--err);
+}
