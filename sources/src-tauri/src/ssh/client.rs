@@ -73,6 +73,12 @@ pub enum SshError {
 pub enum ErrorKind {
     /// 连接失败：网络不可达 / KEX 失败 / 超时 / 对端断开
     Transport,
+    /// 主机不可达 / 无路由（TCP 层 errno：EHOSTUNREACH/EHOSTDOWN/ENETUNREACH）
+    NetUnreachable,
+    /// 连接被拒绝（TCP 层 errno：ECONNREFUSED；端口未监听/防火墙拒绝）
+    ConnRefused,
+    /// 连接超时（TCP 层 errno：ETIMEDOUT）
+    ConnTimeout,
     /// 认证失败：密码错误 / 公钥被拒 / KI 失败 / 私钥问题
     Auth,
     /// 主机密钥未知（strict 策略拒绝连接）
@@ -85,11 +91,33 @@ pub enum ErrorKind {
     Other,
 }
 
+/// TCP 层 errno → 网络细分机器码（P6.4 修复：此前网络不可达/拒绝/超时
+/// 全部归 CONNECT，用户无法区分「主机没开机/没路由」与「端口没开/防火墙」）。
+/// macOS(Darwin) 与 Linux 的 errno 值并列；非 TCP 层错误返回 None（归 CONNECT）。
+fn net_errno_kind(e: &russh::Error) -> Option<ErrorKind> {
+    let russh::Error::IO(io) = e else { return None };
+    match io.raw_os_error() {
+        // EHOSTUNREACH: Darwin 65 / Linux 113；EHOSTDOWN: Darwin 64 / Linux 112；
+        // ENETUNREACH: Darwin 51 / Linux 101
+        Some(65) | Some(64) | Some(51) | Some(113) | Some(112) | Some(101) => {
+            Some(ErrorKind::NetUnreachable)
+        }
+        // ECONNREFUSED: Darwin 61 / Linux 111
+        Some(61) | Some(111) => Some(ErrorKind::ConnRefused),
+        // ETIMEDOUT: Darwin 60 / Linux 110
+        Some(60) | Some(110) => Some(ErrorKind::ConnTimeout),
+        _ => None,
+    }
+}
+
 impl SshError {
     /// 机器稳定码（前端分类键；文案可改，码不可改）。
     pub fn code(&self) -> &'static str {
         match self.kind() {
             ErrorKind::Transport => "CONNECT",
+            ErrorKind::NetUnreachable => "CONNECT_NO_ROUTE",
+            ErrorKind::ConnRefused => "CONNECT_REFUSED",
+            ErrorKind::ConnTimeout => "CONNECT_TIMEOUT",
             ErrorKind::Auth => "AUTH",
             ErrorKind::HostKeyUnknown => "HOSTKEY_UNKNOWN",
             ErrorKind::HostKeyPending => "HOSTKEY_PENDING",
@@ -105,6 +133,9 @@ impl SshError {
     pub fn zh_title(&self) -> &'static str {
         match self.kind() {
             ErrorKind::Transport => "连接失败",
+            ErrorKind::NetUnreachable => "主机不可达",
+            ErrorKind::ConnRefused => "连接被拒绝",
+            ErrorKind::ConnTimeout => "连接超时",
             ErrorKind::Auth => "认证失败",
             ErrorKind::HostKeyUnknown => "主机密钥未知",
             ErrorKind::HostKeyPending => "首次连接，待确认指纹",
@@ -115,7 +146,7 @@ impl SshError {
 
     pub fn kind(&self) -> ErrorKind {
         match self {
-            Self::Transport(_) => ErrorKind::Transport,
+            Self::Transport(e) => net_errno_kind(e).unwrap_or(ErrorKind::Transport),
             Self::Auth(_) => ErrorKind::Auth,
             Self::HostKey(HostKeyError::Unknown { .. }) => ErrorKind::HostKeyUnknown,
             Self::HostKey(HostKeyError::UnknownNew { .. }) => ErrorKind::HostKeyPending,
@@ -722,6 +753,25 @@ mod tests {
         let e = SshError::HostKey(HostKeyError::Io("permission denied".into()));
         assert_eq!(e.kind(), ErrorKind::Other);
         assert_eq!(e.code(), "OTHER");
+
+        // ⑦ TCP 层 errno 细分（P6.4：error 65 类网络错误单独分类）
+        let e = SshError::Transport(russh::Error::IO(std::io::Error::from_raw_os_error(65)));
+        assert_eq!(e.kind(), ErrorKind::NetUnreachable);
+        assert_eq!(e.code(), "CONNECT_NO_ROUTE");
+        assert_eq!(e.zh_title(), "主机不可达");
+        let e = SshError::Transport(russh::Error::IO(std::io::Error::from_raw_os_error(61)));
+        assert_eq!(e.code(), "CONNECT_REFUSED");
+        assert_eq!(e.zh_title(), "连接被拒绝");
+        let e = SshError::Transport(russh::Error::IO(std::io::Error::from_raw_os_error(60)));
+        assert_eq!(e.code(), "CONNECT_TIMEOUT");
+        assert_eq!(e.zh_title(), "连接超时");
+        // 非 TCP errno（无 raw_os_error）仍归 CONNECT
+        let e = SshError::Transport(russh::Error::IO(std::io::Error::new(
+            std::io::ErrorKind::BrokenPipe,
+            "broken pipe",
+        )));
+        assert_eq!(e.kind(), ErrorKind::Transport);
+        assert_eq!(e.code(), "CONNECT");
     }
 
     #[test]

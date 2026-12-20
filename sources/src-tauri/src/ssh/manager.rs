@@ -321,16 +321,35 @@ impl SessionManager {
         // P6.1：会话级代理（proxy_json + 钥匙串代理密码）
         let proxy =
             Self::assemble_proxy(session.proxy_json.as_deref(), &session.id, None).await?;
-        self.do_connect(
-            session.id.clone(),
-            &session.host,
-            session.port as u16,
-            &session.user_name,
-            auth,
-            proxy,
-            session.insecure_compat,
-        )
-        .await
+        // P6.4 修复：连接全程留日志（此前日志只有启动行，失败无证据可查）
+        tracing::info!(host = %session.host, port = session.port, "开始建立 SSH 连接");
+        match self
+            .do_connect(
+                session.id.clone(),
+                &session.host,
+                session.port as u16,
+                &session.user_name,
+                auth,
+                proxy,
+                session.insecure_compat,
+            )
+            .await
+        {
+            Ok(()) => {
+                tracing::info!(host = %session.host, port = session.port, "SSH 连接建立成功");
+                Ok(())
+            }
+            Err(e) => {
+                tracing::error!(
+                    host = %session.host,
+                    port = session.port,
+                    code = e.code(),
+                    error = %e,
+                    "SSH 连接失败"
+                );
+                Err(e)
+            }
+        }
     }
 
     /// 用户关闭 → 停终端任务 + 优雅断开 SSH → `Closed`（§2.1）；幂等。

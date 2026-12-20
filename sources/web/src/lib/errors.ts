@@ -30,6 +30,22 @@ const TABLE: Record<string, { title: string; severity: ErrorSeverity; hint: stri
     severity: "error",
     hint: "请检查主机地址、端口、网络连通性，或稍后重试",
   },
+  // P6.4：TCP 层 errno 细分（后端 net_errno_kind 分类；码不可改）
+  CONNECT_NO_ROUTE: {
+    title: "主机不可达",
+    severity: "error",
+    hint: "目标主机无路由或不可达：请确认目标虚拟机/主机已开机、与本机能互通（同一网段或路由可达）后重试",
+  },
+  CONNECT_REFUSED: {
+    title: "连接被拒绝",
+    severity: "error",
+    hint: "目标端口拒绝连接：请确认 sshd 正在运行、端口正确，或防火墙未拦截",
+  },
+  CONNECT_TIMEOUT: {
+    title: "连接超时",
+    severity: "error",
+    hint: "连接超时：请检查防火墙/网络质量，或稍后重试",
+  },
   AUTH: {
     title: "认证失败",
     severity: "error",
