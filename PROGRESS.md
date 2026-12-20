@@ -26,7 +26,7 @@
 | P1 会话+SSH+终端 MVP | ✅ 代码完成 | 8/8（端到端验证待登录实测） |
 | P2 SFTP 文件管理 | 🚧 进行中 | 7/8（2.8 吞吐基准待实测） |
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
-| P4 命令系统 | 🚧 进行中 | 4.1/4.3 后端完成（前端进行中） |
+| P4 命令系统 | 🚧 进行中 | 4/6（4.1–4.4 完成；4.5 补全输入框、4.6 PathPicker 待） |
 | P5 编辑器与传输完善 | ⬜ 未开始 | 0/4 |
 | P6 打磨与发布 | ⬜ 未开始 | 0/9 |
 
@@ -196,7 +196,7 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P4–P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P4 进行中（4.1–4.4 完成）、P5–P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -255,4 +255,10 @@
   - `run_template`：list_templates 过滤 id → `templates::prepare` 渲染（必填缺失→Err）→ 同路径并发 → Vec<SessionOutcome{sessionId, sessionName, exitCode, stdout, stderr, error}> 聚合直接返回（解析失败会话也产出 outcome）
   - 已知局限（PROGRESS 记录）：无单会话超时/取消（服务端挂起阻塞该任务，P4 范围外）
   - lib.rs 注册 9 命令；Cargo.toml +futures 0.3（join_all；russh 本身依赖，增量极小）
-  - ⏳ 前端（4.1c 模板 CRUD+参数弹窗+聚合视图 / 4.2 快捷抽屉 / 4.3 批量聚合视图 / 4.4 广播）进行中；运行时验收（M4「选 5 台→模板下发→聚合查看」）待 GUI/B1
+- ✅ **4.1c 命令系统前端**（14:41–14:46，commit eef0166；tsc + vite build 通过，650 modules）
+  - `stores/commands.ts`：模板/快捷/历史镜像 + `batchExec`（每调用新建 `Channel<BatchChunk>`，onmessage 不可变更新按 sessionId 分组进 `batchOutputs`/`batchOrder`；`parseExitText` 区分纯退出码 vs 错误消息；单批互斥 `batchRunning`）+ `runTemplate`（聚合直接返回，写同一视图）+ `broadcast`（`rustshell://stdin/<id>` 事件路径，命令+\n 写 shell 通道，与终端输入同路径）
+  - `CommandPanel.tsx`：底部区分栏；批量执行|广播模式切换、命令输入（Enter 执行）、会话多选 chips（全选/反选/清空，已开终端 ● 标记）、模板 select+运行（参数弹窗+必填校验）+新建/编辑/删除（paramsJson JSON 校验）、聚合结果卡片（exit 着色 ok/warn/danger、stdout/stderr pre、流式自动滚动到底）
+  - `QuickBar.tsx`：右侧抽屉（Esc/遮罩关闭）；快捷命令 CRUD 内联表单；点击→emit stdin 填入活动终端输入行（不自动回车）；无活动终端禁用并提示
+  - `App.tsx`：tabbar 加 命令/快捷 按钮；命令面板进底部 SplitPane（与文件/监控互斥）；QuickBar 浮层；状态栏 P3.3→P4
+  - `client.ts` P4 段：9 个 IPC 包装 + 类型（Template/TemplateParam/TemplateInput/QuickCmd/QuickCmdInput/HistoryItem/BatchKind/BatchChunk/SessionOutcome）
+  - ⏳ 运行时验收（M4「选 5 台→模板下发→聚合查看」）待 GUI/B1；4.5 补全输入框、4.6 PathPicker 未开始
