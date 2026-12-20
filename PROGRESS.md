@@ -364,3 +364,14 @@
   - 05 会话树节点：`RUSTSHELL_DATA_DIR` 指向工作区 DB 副本（含 WAL 三文件复制+注入一行会话）启动单实例，树渲染「验证-196」节点、footer「会话 1」——**保存后会话→树节点链路验证通过**（沙箱禁写 ~/Library 真实 DB，副本法零提权完成）；验证后已清理副本实例、恢复真实 DB 实例
   - ⏳ 留待用户：输入密码后的真实连接+终端/SFTP/监控面板目视（密码字段按规则不代输）
 - 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.6 签名（需 Developer ID 证书 + notarytool 凭据）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、端到端实测（B1 测试服务器）
+
+### 问题排障：用户实测「SSH 传输错误：No route to host (os error 65)」（17:42，commit 65423f8）
+
+- 现象：17:36:46–54 用户建 3 个 E5 会话（192.168.10.196:22，proxy_json 全空）连接失败，UI 报 `os error 65`；footer「E5：连接错误」。
+- 定性：os 65 = **Darwin EHOSTUNREACH（无路由/主机不可达）**，TCP 层网络错误——非应用/协议/认证缺陷。17:40–17:42 复测：ping 3ms、nc 22 通、`ssh BatchMode` 到「Permission denied (publickey,password)」（sshd 在跑、KEX 正常）→ **当时为瞬时不可达**（目标 VM 挂起/关机或网络抖动）。
+- 排障痛点暴露：`~/Library/Logs/com.rustshell.desktop/rustshell.log.*` **只有启动行**——connect() 全程无日志，失败无证据可查。
+- 修复（65423f8）：
+  - `client.rs` 新增 `net_errno_kind()`：`russh::Error::IO` 的 `raw_os_error` 细分 → `NetUnreachable`(65/64/51/113/112/101)/`ConnRefused`(61/111)/`ConnTimeout`(60/110)；机器码 `CONNECT_NO_ROUTE`/`CONNECT_REFUSED`/`CONNECT_TIMEOUT`，zh_title「主机不可达/连接被拒绝/连接超时」；无 errno 仍归 CONNECT
+  - `errors.ts` TABLE 增三码可操作 hint（VM 开机/网段互通、sshd 端口防火墙、网络质量）
+  - `manager.rs connect()`：开始/成功/失败全量 tracing（host/port/code/error）
+  - 单测 ⑦ 锁定新码；cargo test 142/142；vite build 通过；.app 后台重建中（bash-88167de09c55484b）
