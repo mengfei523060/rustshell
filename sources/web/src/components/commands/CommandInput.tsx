@@ -9,6 +9,7 @@ import { useTerminals } from "../../stores/terminals";
 import { useCommands } from "../../stores/commands";
 import { encodeStdin, stdinEventName } from "../../lib/bridge";
 import { parseError } from "../../lib/errors";
+import PathPicker from "./PathPicker";
 
 type Source = "history" | "quick" | "template";
 
@@ -61,6 +62,7 @@ export default function CommandInput() {
   const [sel, setSel] = useState(0);
   const [histories, setHistories] = useState<api.HistoryItem[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -180,7 +182,14 @@ export default function CommandInput() {
   const showDrop = focused && candidates.length > 0;
   const disabled = !activeId;
 
+  /** PathPicker 回填：追加到当前输入（cat <Tab> 流程），无内容时直接填入。 */
+  const onPickPath = (path: string) => {
+    setQ((prev) => (prev.trim() ? prev.replace(/\s+$/, "") + " " + path : path));
+    inputRef.current?.focus();
+  };
+
   return (
+    <>
     <div className="cmdinput-bar" ref={boxRef}>
       <span className="cmdinput-label" title={activeId ? `目标：${activeName}` : ""}>
         {activeId ? "命令" : "命令（无活动会话）"}
@@ -200,6 +209,15 @@ export default function CommandInput() {
           onFocus={() => setFocused(true)}
           onKeyDown={onKeyDown}
         />
+        {/* P4.6 PathPicker：调出远程路径浏览，选中回填输入框 */}
+        <button
+          className="cmdinput-path-btn"
+          disabled={disabled}
+          title="浏览远程路径（选中回填输入框）"
+          onClick={() => setPickerOpen(true)}
+        >
+          📁
+        </button>
         {showDrop && (
           <div className="cmdinput-drop" role="listbox">
             {candidates.map((it, i) => (
@@ -232,5 +250,9 @@ export default function CommandInput() {
         <span className="cmdinput-err">{err ?? storeError}</span>
       )}
     </div>
+    {pickerOpen && activeId && (
+      <PathPicker sessionId={activeId} onSelect={onPickPath} onClose={() => setPickerOpen(false)} />
+    )}
+    </>
   );
 }
