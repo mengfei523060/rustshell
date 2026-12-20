@@ -31,6 +31,12 @@ impl SessionEvent {
     }
 }
 
+/// 数据连接事件名（§2.1 第二连接，状态独立展示）：
+/// `rustshell://data/<session_id>`。载荷复用 `SessionEvent::Status`。
+pub fn data_event_name(session_id: &str) -> String {
+    format!("{EVENT_PREFIX}data/{session_id}")
+}
+
 /// 前端 → 后台任务：终端输入（原始字节）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StdinEvent {
@@ -54,6 +60,7 @@ mod tests {
             "rustshell://session/abc123"
         );
         assert_eq!(stdin_event_name("abc123"), "rustshell://stdin/abc123");
+        assert_eq!(data_event_name("abc123"), "rustshell://data/abc123");
     }
 
     #[test]

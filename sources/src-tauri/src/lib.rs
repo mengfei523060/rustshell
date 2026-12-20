@@ -137,7 +137,11 @@ pub fn run() {
             ipc::terminal::term_open,
             ipc::terminal::term_write,
             ipc::terminal::term_resize,
-            ipc::terminal::term_close
+            ipc::terminal::term_close,
+            // P2.1 SFTP 数据连接（PLAN §2.1/§2.5）
+            ipc::sftp::sftp_open,
+            ipc::sftp::sftp_state,
+            ipc::sftp::sftp_close
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

@@ -142,4 +142,14 @@
 
 #### P2–P6
 
-⬜ 全部未开始。步骤清单见 PLAN.md §5（P2 2.1–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **2.1 数据连接（第二连接 + SFTP 子系统）**（12:52–12:57，代码完成；端到端待 B1）
+  - 依赖：`russh-sftp 4.0.0`（后端无关设计，russh 仅 dev-dep，与 russh 0.66.2 编译兼容验证通过；性能参考：AES-128-GCM 16 并发 257 MiB/s 上传 / 203 MiB/s 下载）
+  - `src-tauri/src/sftp/mod.rs`：`DataConn{ sftp: SftpSession, handle: client::Handle<SshHandler> }`（handle 必须随 sftp 持有，drop 即断连）+ `close()`（先关 SFTP 通道再优雅断开）
+  - `src-tauri/src/ssh/manager.rs`：`data_conns`/`data_states` 双表；`open_sftp`（懒建立：Ready+句柄在→复用，否则新建连接 → `channel_open_session` → `request_subsystem(true,"sftp")` → `SftpSession::new(channel.into_stream())`；失败→`Error{message}` 可重试）/`sftp_state`/`has_data_session`/`close_sftp`（幂等）；数据连接事件名 `rustshell://data/<id>`（复用 `SessionEvent::Status` 载荷）
+  - 主机密钥策略：数据连接 AcceptNew + 无 pending sink（首连确认由终端连接负责；未知密钥报 HOSTKEY_UNKNOWN）
+  - `src-tauri/src/ipc/sftp.rs`（新增）：`sftp_open`（DB 加载会话→建连→返回状态）/`sftp_state`/`sftp_close`；lib.rs 注册 3 命令
+  - ✅ `cargo test` 39/39（新增 `data_connection_state_lifecycle` 独立状态机断言 + `close_sftp_is_idempotent`；events 命名测试补 data 事件名）；零警告
+  - 教训：MutexGuard 跨 await 再次踩坑（`close_sftp` future 非 Send）——与 P1.5 disconnect 同款，先绑定再 await
+  - ⏳ 待办：真实服务器端到端（数据连接与终端并存、独立关闭）待 B1；P2.2 文件列表操作命令未开始
+
+- ⬜ 2.2–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.2–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

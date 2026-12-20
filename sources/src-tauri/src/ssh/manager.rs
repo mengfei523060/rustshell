@@ -27,6 +27,7 @@ use crate::ssh::client::{
 };
 use crate::ssh::events::{self, SessionEvent};
 use crate::ssh::term_bridge::{self, ChannelWriter, ControlMessage};
+use crate::sftp::DataConn;
 use crate::store::{AuthType, Session as DbSession};
 
 /// 钥匙串读取（§2.2：spawn_blocking，不阻塞协议 task）
@@ -108,6 +109,10 @@ pub struct SessionManager {
     controls: Mutex<HashMap<String, TermControls>>,
     /// session_id → stdin 事件订阅 id（disconnect 时 unlisten）
     listeners: Mutex<HashMap<String, tauri::EventId>>,
+    /// session_id → 数据连接（§2.1 第二连接；首次 SFTP/监控时懒建立）
+    data_conns: Mutex<HashMap<String, DataConn>>,
+    /// session_id → 数据连接状态（与终端连接独立展示）
+    data_states: Mutex<HashMap<String, ConnState>>,
 }
 
 impl SessionManager {
@@ -310,6 +315,126 @@ impl SessionManager {
         self.sessions.lock().unwrap().remove(&session.id);
         self.set_state(&session.id, ConnState::Reconnecting { attempt: 1 });
         self.connect(session).await
+    }
+
+    // ---- 数据连接（§2.1：SFTP/监控的第二连接，懒建立、独立状态） ----
+
+    /// 数据连接状态（独立于终端连接；未建立 = Disconnected）。
+    pub fn sftp_state(&self, session_id: &str) -> ConnState {
+        self.data_states
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .cloned()
+            .unwrap_or(ConnState::Disconnected)
+    }
+
+    /// 数据连接是否已就绪（可承载 SFTP/监控请求）。
+    pub fn has_data_session(&self, session_id: &str) -> bool {
+        self.data_conns.lock().unwrap().contains_key(session_id)
+    }
+
+    /// 懒建立数据连接（§2.1）：已就绪则直接复用；否则新建第二条 SSH
+    /// 连接并打开 SFTP 子系统。失败 → `Error{message}`（可重试）。
+    pub async fn open_sftp(&self, session: &DbSession) -> Result<(), SshError> {
+        // 复用检查：健康（Ready）且句柄仍在 → 不重复建连。
+        if self.has_data_session(&session.id)
+            && self.sftp_state(&session.id) == ConnState::Ready
+        {
+            return Ok(());
+        }
+        self.set_data_state(&session.id, ConnState::Connecting);
+        self.emit_data_status(&session.id, "connecting");
+        match self.do_open_sftp(session).await {
+            Ok(conn) => {
+                // 旧句柄（若有）先显式关闭，避免连接泄漏。
+                if let Some(old) = self.data_conns.lock().unwrap().remove(&session.id) {
+                    tokio::spawn(async move { old.close().await });
+                }
+                self.data_conns.lock().unwrap().insert(session.id.clone(), conn);
+                self.set_data_state(&session.id, ConnState::Ready);
+                self.emit_data_status(&session.id, "ready");
+                Ok(())
+            }
+            Err(e) => {
+                let message = e.frontend_message();
+                self.set_data_state(
+                    &session.id,
+                    ConnState::Error {
+                        message: message.clone(),
+                    },
+                );
+                self.emit_data_status(&session.id, "error");
+                Err(e)
+            }
+        }
+    }
+
+    /// 新建数据连接：第二条 SSH 连接 → 打开会话通道 → 请求 sftp 子系统。
+    /// 主机密钥走 known_hosts（终端连接首连时已确认写入；未知则报
+    /// HOSTKEY_UNKNOWN 错误，由用户重连终端完成确认）。
+    async fn do_open_sftp(&self, session: &DbSession) -> Result<DataConn, SshError> {
+        let auth =
+            Self::assemble_auth(&session.id, session.auth_type, session.key_path.as_deref(), None)
+                .await?;
+        let params = ConnectParams {
+            host: session.host.clone(),
+            port: session.port as u16,
+            user: session.user_name.clone(),
+            auth,
+            session_id: session.id.clone(),
+            insecure_compat: false, // 会话级兼容开关：与终端连接一致（设置接线后同步）
+            known_hosts_path: None,
+            policy: HostKeyPolicy::AcceptNew,
+            pending: None, // 数据连接不弹指纹确认框（终端连接负责首连确认）
+        };
+        let sess = client::connect(params).await?;
+        let channel = sess
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|e| SshError::Other(format!("数据连接打开会话通道失败：{e}")))?;
+        channel
+            .request_subsystem(true, "sftp")
+            .await
+            .map_err(|e| SshError::Other(format!("SFTP 子系统请求失败：{e}")))?;
+        let sftp = russh_sftp::client::SftpSession::new(channel.into_stream())
+            .await
+            .map_err(|e| SshError::Other(format!("SFTP 会话初始化失败：{e}")))?;
+        tracing::info!(host = %session.host, "数据连接（SFTP）已建立");
+        Ok(DataConn {
+            sftp,
+            handle: sess.handle,
+        })
+    }
+
+    /// 关闭数据连接（§2.1：独立于终端连接）；幂等。
+    pub async fn close_sftp(&self, session_id: &str) {
+        // 先绑定再 await：MutexGuard 不能跨 await 点（否则 future 非 Send）。
+        let old = self.data_conns.lock().unwrap().remove(session_id);
+        if let Some(old) = old {
+            old.close().await;
+        }
+        self.set_data_state(session_id, ConnState::Closed);
+        self.emit_data_status(session_id, "closed");
+    }
+
+    fn set_data_state(&self, session_id: &str, state: ConnState) {
+        self.data_states
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), state);
+    }
+
+    fn emit_data_status(&self, session_id: &str, status: &str) {
+        if let Some(app) = self.app.get() {
+            let _ = app.emit(
+                &events::data_event_name(session_id),
+                SessionEvent::Status {
+                    status: status.to_string(),
+                },
+            );
+        }
     }
 
     /// 探测连接（test_connection）：成功/失败都立即释放，不持有会话。
@@ -585,6 +710,35 @@ mod tests {
         let snap = m.states_snapshot();
         assert_eq!(snap.get("s1"), Some(&ConnState::Authenticated));
         assert!(!m.is_connected("s1"));
+    }
+
+    #[test]
+    fn data_connection_state_lifecycle() {
+        // §2.1：数据连接状态与终端连接独立，默认 Disconnected。
+        let m = SessionManager::default();
+        assert_eq!(m.sftp_state("s1"), ConnState::Disconnected);
+        assert!(!m.has_data_session("s1"));
+        m.set_data_state("s1", ConnState::Connecting);
+        assert_eq!(m.sftp_state("s1"), ConnState::Connecting);
+        m.set_data_state("s1", ConnState::Ready);
+        assert_eq!(m.sftp_state("s1"), ConnState::Ready);
+        // 终端连接状态不受影响（独立状态机）。
+        assert_eq!(m.state("s1"), ConnState::Disconnected);
+        m.set_data_state("s1", ConnState::Error {
+            message: "x".into(),
+        });
+        assert!(matches!(m.sftp_state("s1"), ConnState::Error { .. }));
+    }
+
+    #[tokio::test]
+    async fn close_sftp_is_idempotent() {
+        // 未建立时关闭也应置 Closed 且不 panic（幂等语义）。
+        let m = SessionManager::default();
+        m.close_sftp("s1").await;
+        assert_eq!(m.sftp_state("s1"), ConnState::Closed);
+        assert!(!m.has_data_session("s1"));
+        m.close_sftp("s1").await;
+        assert_eq!(m.sftp_state("s1"), ConnState::Closed);
     }
 
     #[test]

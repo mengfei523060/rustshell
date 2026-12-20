@@ -1,5 +1,41 @@
 //! SFTP 层（P2 实现）。
+//!
+//! §2.1 双连接模型：终端连接常驻（ssh/manager），数据连接（本层）懒建立，
+//! 承载 SFTP 子系统 + 监控 exec + 打包传输；大流量不阻塞终端。
+//! 数据连接与终端连接可独立重连/关闭。
 
 pub mod ops;
 pub mod pack;
 pub mod transfer;
+
+use russh::client::Handle;
+use russh_sftp::client::SftpSession;
+
+use crate::ssh::client::SshHandler;
+
+/// 数据连接（§2.1 第二连接）：russh 连接句柄 + SFTP 协议会话。
+///
+/// `handle` 必须随 `SftpSession` 一起持有——drop 句柄即断开底层 SSH 连接；
+/// `SftpSession` 内部持有 channel 的 AsyncRead/Write 流，channel 随
+/// 会话事件循环存活。关闭顺序：先 drop `sftp`（关 SFTP 子系统通道），
+/// 再 drop `handle`（优雅断开连接）。
+pub struct DataConn {
+    pub sftp: SftpSession,
+    pub handle: Handle<SshHandler>,
+}
+
+impl DataConn {
+    /// 主动关闭：先关 SFTP 通道（ChannelCloseOnDrop 语义），再断开连接。
+    pub async fn close(self) {
+        // drop(sftp) 在函数结束时发生；此处显式提前释放以尽快通知对端。
+        drop(self.sftp);
+        let _ = self
+            .handle
+            .disconnect(
+                russh::Disconnect::ByApplication,
+                "rustshell: data connection closed",
+                "en",
+            )
+            .await;
+    }
+}
