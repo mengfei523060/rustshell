@@ -26,7 +26,7 @@
 | P1 会话+SSH+终端 MVP | ✅ 代码完成 | 8/8（端到端验证待登录实测） |
 | P2 SFTP 文件管理 | 🚧 进行中 | 7/8（2.8 吞吐基准待实测） |
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
-| P4 命令系统 | 🚧 进行中 | 5/6（4.1–4.5 完成；4.6 PathPicker 待） |
+| P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
 | P5 编辑器与传输完善 | ⬜ 未开始 | 0/4 |
 | P6 打磨与发布 | ⬜ 未开始 | 0/9 |
 
@@ -196,7 +196,7 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P4 进行中（4.1–4.5 完成）、P5–P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P4 代码完成（6/6）、P5–P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -267,3 +267,8 @@
   - 提交行为：写入活动终端输入行（`emit rustshell://stdin/<id>`，与 QuickBar 同路径，**不自动回车**，用户可改）+ `api.addHistory` 显式发送入库
   - 后端：`ipc/commands.rs` 新增 `add_history` 命令（薄包装 `db.add_history`，空命令 dao 兜底、同会话最近相同去重）；`lib.rs` 注册；`client.ts` 加 `addHistory` 包装
   - 说明：批量/模板执行的历史入库已由后端 `run_one` 必入库覆盖（4.1b）；本步补齐「终端输入经命令框显式发送」的入库路径。OSC 133 shell 集成标记采集仍留后续（PLAN §3.8 MVP 取舍）
+- ✅ **4.6 PathPicker 远程路径浏览**（14:51–14:53，commit 69edeaf；tsc + vite build 通过）
+  - `PathPicker.tsx`：模态（复用 `.modal-mask`/`.modal-sm`）；复用 FileBrowser 数据层（`sftp_list` IPC + `FileEntry`），独立本地状态不干扰主面板 `useFiles` store；面包屑跳转/返回栈/上级目录；目录优先排序；单击选文件、双击进入目录或直选文件；「选择当前目录/选择此文件」确认
+  - `CommandInput` 集成：输入框右侧 📁 按钮调出；`onSelect` 回填=追加到当前输入（`cat <选择>` 流程，无内容直接填入）
+  - `styles.css` `pathpicker-*` 段 + `cmdinput-path-btn`
+  - **P4 命令系统 6/6 完成**（运行时验收 M4 待 GUI/B1）
