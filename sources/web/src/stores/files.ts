@@ -1,6 +1,7 @@
 // 文件面板状态（P2.2，PLAN §5 2.2）：当前目录/条目/排序/数据连接状态。
 // 单面板模型：绑定当前激活会话；切换会话时重新绑定（重开数据连接 + 载入主目录）。
-// 目录缓存与预取在 P2.4 追加；OSC 7 cwd 联动在 P2.5 接入（terminals store 已留 cwd 字段）。
+// P2.4：目录 LRU 缓存在后端（sftp_list force 参数）+ 进入目录后预取子目录（§3.6）。
+// OSC 7 cwd 联动在 P2.5 接入（terminals store 已留 cwd 字段）。
 import { create } from "zustand";
 import * as api from "../ipc/client";
 import type { ConnState, FileEntry } from "../ipc/client";
@@ -29,8 +30,8 @@ interface FilesState {
   setOpen: (open: boolean) => void;
   /** 绑定会话：建数据连接 → 载入主目录。sessionId=null 解绑。 */
   bind: (sessionId: string | null) => Promise<void>;
-  /** 载入目录（进入子目录/后退/刷新统一入口） */
-  loadDir: (path: string) => Promise<void>;
+  /** 载入目录（进入子目录/后退/刷新统一入口；force=手动刷新，绕过缓存） */
+  loadDir: (path: string, force?: boolean) => Promise<void>;
   up: () => Promise<void>;
   refresh: () => Promise<void>;
   /** 在当前目录创建文件夹 */
@@ -51,6 +52,15 @@ export function parentPath(dir: string): string {
   const idx = dir.replace(/\/+$/, "").lastIndexOf("/");
   if (idx <= 0) return "/";
   return dir.slice(0, idx);
+}
+
+/** P2.4：预取兄弟目录（§3.6）。进入目录后后台拉取前 N 个子目录（非 force，
+ * 结果进后端 LRU 缓存；失败静默——预取只是加速，不影响主流程）。 */
+function prefetchDirs(sessionId: string, entries: FileEntry[], limit = 8): void {
+  const dirs = entries.filter((e) => e.isDir);
+  for (const e of dirs.slice(0, limit)) {
+    void api.sftpList(sessionId, e.path).catch(() => {});
+  }
 }
 
 /** 排序：目录优先，再按 key；null 值（size/modified 可能缺省）排最后。 */
@@ -112,12 +122,12 @@ export const useFiles = create<FilesState>((set, get) => ({
     }
   },
 
-  loadDir: async (path) => {
+  loadDir: async (path, force = false) => {
     const { sessionId } = get();
     if (!sessionId) return;
     set({ loading: true, error: null });
     try {
-      const entries = await api.sftpList(sessionId, path);
+      const entries = await api.sftpList(sessionId, path, force);
       set((s) => ({
         entries,
         cwd: path,
@@ -128,6 +138,8 @@ export const useFiles = create<FilesState>((set, get) => ({
         loading: false,
         dataConn: "Ready",
       }));
+      // P2.4：预取兄弟目录（§3.6）——后台预热子目录列表，进入时秒开。
+      prefetchDirs(sessionId, entries);
     } catch (e) {
       set({ loading: false, error: parseError(String(e)).detail });
     }
@@ -145,7 +157,8 @@ export const useFiles = create<FilesState>((set, get) => ({
 
   refresh: async () => {
     const { cwd } = get();
-    if (cwd) await get().loadDir(cwd);
+    // 手动刷新：force=true → 后端失效本条缓存后重取（§3.6）。
+    if (cwd) await get().loadDir(cwd, true);
   },
 
   mkdir: async (name) => {

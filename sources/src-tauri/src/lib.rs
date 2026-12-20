@@ -109,6 +109,8 @@ pub fn run() {
             app.manage(mgr);
             // P2.3：传输队列（Arc 共享给后台 worker；并发上限见 transfer::MAX_CONCURRENT）
             app.manage(std::sync::Arc::new(sftp::transfer::TransferManager::new()));
+            // P2.4：目录 LRU 缓存（TTL 60s，大目录二次进入秒开）
+            app.manage(sftp::cache::DirCache::new());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

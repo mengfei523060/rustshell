@@ -45,23 +45,43 @@ pub async fn sftp_state(mgr: State<'_, SessionManager>, id: String) -> Result<Co
 }
 
 /// 关闭数据连接（幂等；终端连接不受影响，§2.1 独立关闭）。
+/// P2.4：同时失效该会话的目录缓存（重连后目录内容可能已变化）。
 #[tauri::command]
-pub async fn sftp_close(mgr: State<'_, SessionManager>, id: String) -> Result<(), String> {
+pub async fn sftp_close(
+    mgr: State<'_, SessionManager>,
+    id: String,
+    cache: State<'_, crate::sftp::cache::DirCache>,
+) -> Result<(), String> {
     mgr.close_sftp(&id).await;
+    cache.invalidate_session(&id);
     Ok(())
 }
 
-/// 列目录（P2.2）：返回 FileEntry 数组（name/path/isDir/size/permissions/modified）。
+/// 列目录（P2.2；P2.4 加 LRU 缓存 + 手动刷新，§3.6）。
+///
+/// `force=false`：先查缓存（TTL 60s 内命中直接返回），未命中再取远端并写缓存。
+/// `force=true`（手动刷新）：先失效本条缓存再取远端。
 #[tauri::command]
 pub async fn sftp_list(
     mgr: State<'_, SessionManager>,
     id: String,
     path: String,
+    force: bool,
+    cache: State<'_, crate::sftp::cache::DirCache>,
 ) -> Result<Vec<crate::sftp::ops::FileEntry>, String> {
+    if !force {
+        if let Some(hit) = cache.get(&id, &path) {
+            return Ok(hit);
+        }
+    } else {
+        cache.invalidate(&id, &path);
+    }
     let sftp = require_sftp(&mgr, &id)?;
-    crate::sftp::ops::list(&sftp, &path)
+    let entries = crate::sftp::ops::list(&sftp, &path)
         .await
-        .map_err(|e| e.frontend_message())
+        .map_err(|e| e.frontend_message())?;
+    cache.put(&id, &path, entries.clone());
+    Ok(entries)
 }
 
 /// 用户主目录绝对路径（P2.2：FileBrowser 初始目录）。

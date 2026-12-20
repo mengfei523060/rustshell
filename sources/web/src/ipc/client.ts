@@ -174,8 +174,9 @@ export interface FileEntry {
   modified: number | null;
 }
 
-export const sftpList = (id: string, path: string) =>
-  invoke<FileEntry[]>("sftp_list", { id, path });
+/** 列目录（P2.4：force=true 手动刷新，强制绕过/失效后端 LRU 缓存）。 */
+export const sftpList = (id: string, path: string, force = false) =>
+  invoke<FileEntry[]>("sftp_list", { id, path, force });
 /** 用户主目录绝对路径（FileBrowser 初始目录） */
 export const sftpCwd = (id: string) => invoke<string>("sftp_cwd", { id });
 export const sftpStat = (id: string, path: string) =>

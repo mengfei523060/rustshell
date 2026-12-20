@@ -172,4 +172,11 @@
   - 教训：npm 沙箱下 `~/.npm/_logs` 不可写 → `HOME=<workspace>/.npmhome npm install` 绕过；`mv transfers.rs transfer.rs` 覆盖占位文件（ipc/mod.rs 声明名以占位为准）
   - ⏳ 待办：真实服务器端到端（上传/下载/目录递归/取消/重试/进度条）待 B1；tauri dev 已重启加载新前端（窗口目视验证）
 
-- ⬜ 2.4–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.4–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **2.4 目录缓存 + 预取 + 手动刷新**（13:12–13:15，代码完成；万级文件秒开待 B1 实测）
+  - 后端：`src-tauri/src/sftp/cache.rs`（新增）：`DirCache`——LRU（容量 64，order Vec 尾=MRU）+ TTL 60s（§3.6）；key=(会话 id, 路径)；`get` 命中提升 MRU/过期顺手逐出；`put` 超容量头部逐出；`invalidate`（单条）/`invalidate_session`（会话级）；std::sync::Mutex（临界区无 await）；4 单测（roundtrip/TTL 过期/LRU 逐出+MRU 保护/失效隔离）
+  - `ipc/sftp.rs`：`sftp_list` 加 `force: bool` + `State<DirCache>`——非 force 先查缓存（命中直返），未命中取远端后 `put`；force（手动刷新）先 `invalidate` 再取；`sftp_close` 加 `invalidate_session`（重连后目录可能已变）
+  - `lib.rs`：setup `app.manage(DirCache::new())`；`sftp/mod.rs` 加 `pub mod cache`
+  - 前端：`client.ts` `sftpList(id, path, force=false)`；`stores/files.ts`——`loadDir(path, force?)` 成功后 `prefetchDirs`（§3.6 预取：后台拉当前目录前 8 个子目录非 force 入缓存，失败静默）；`refresh()` 走 force=true；FileBrowser 工具栏「刷新」按钮即手动刷新（已有 UI，语义升级为强制失效）
+  - 验证：`cargo check --all-targets` 零警告；`cargo test` **49/49**（+4 缓存单测）；`tsc --noEmit` + `vite build` 通过；tauri dev 自动重编译重启（pid 87332，DirCache 注册）——webview 需 Cmd+R 加载新 dist
+  - 偏差记录：PLAN 写「预取兄弟目录 stat」，实现为预取子目录完整列表（进入子目录=完整秒开，stat 信息更全）；「右键刷新」用工具栏刷新按钮承载（右键菜单仅条目级）
+- ⬜ 2.5–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.5–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

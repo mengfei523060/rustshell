@@ -5,6 +5,7 @@
 //! 数据连接与终端连接可独立重连/关闭。
 
 pub mod ops;
+pub mod cache;
 pub mod pack;
 pub mod transfer;
 
