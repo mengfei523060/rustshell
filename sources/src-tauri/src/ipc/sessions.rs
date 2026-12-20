@@ -29,6 +29,8 @@ pub struct SessionDraft {
     pub key_path: Option<String>,
     /// P1.2 仅存占位（如 {"type":"none"}）；P1.3 接钥匙串后存代理引用。
     pub proxy_json: Option<String>,
+    /// 兼容模式（PLAN §299；v3 迁移列）：老服务器追加遗留算法
+    pub insecure_compat: bool,
 }
 
 impl SessionDraft {
@@ -42,6 +44,7 @@ impl SessionDraft {
             auth_type: self.auth_type,
             key_path: self.key_path.clone(),
             proxy_json: self.proxy_json.clone(),
+            insecure_compat: self.insecure_compat,
         }
     }
 }
@@ -138,6 +141,8 @@ pub struct TestDraft {
     pub proxy_json: Option<String>,
     /// 代理密码（草稿探测一次性传入；已保存会话从钥匙串 `{id}:proxy` 读）
     pub proxy_password: Option<String>,
+    /// 兼容模式（草稿探测用；已保存会话从 DB 读）
+    pub insecure_compat: Option<bool>,
 }
 
 /// 连接+认证探测（§2.5）：不回显密码；首连返回待确认指纹（hostKey.pending）。
@@ -148,7 +153,7 @@ pub async fn test_connection(
     draft: TestDraft,
 ) -> Result<TestResult, String> {
     // 解析探测目标：已保存会话读 DB；未保存草稿用入参
-    let (host, port, user, auth_type, key_path, proxy_json) =
+    let (host, port, user, auth_type, key_path, proxy_json, insecure_compat) =
         if let Some(id) = draft.session_id.as_deref() {
         let sess = db
             .get_session(id)
@@ -162,6 +167,7 @@ pub async fn test_connection(
             sess.auth_type,
             sess.key_path,
             sess.proxy_json,
+            sess.insecure_compat,
         )
     } else {
         (
@@ -177,6 +183,7 @@ pub async fn test_connection(
             draft.auth_type.unwrap_or(AuthType::Password),
             draft.key_path.clone(),
             draft.proxy_json.clone(),
+            draft.insecure_compat.unwrap_or(false),
         )
     };
     // 钥匙串查找 id：草稿用占位符（永远无钥匙串条目，密码必须随草稿传入）
@@ -208,6 +215,7 @@ pub async fn test_connection(
             auth,
             proxy: proxy.as_ref().map(|(c, _)| c.clone()),
             proxy_password: proxy.as_ref().and_then(|(_, p)| p.clone()),
+            insecure_compat,
         })
         .await)
 }

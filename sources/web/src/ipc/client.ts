@@ -25,6 +25,8 @@ export interface Session {
   authType: AuthType;
   keyPath: string | null;
   proxyJson: string | null;
+  /** 兼容模式（PLAN §299）：老服务器追加遗留算法（v3 迁移列，老会话默认 false） */
+  insecureCompat: boolean;
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
@@ -47,6 +49,8 @@ export interface SessionDraft {
   authType: AuthType;
   keyPath?: string | null;
   proxyJson?: string | null;
+  /** 兼容模式开关（缺省 false） */
+  insecureCompat?: boolean;
 }
 
 export const listSessions = () => invoke<Session[]>("list_sessions");
@@ -144,6 +148,8 @@ export interface TestDraft {
   proxyJson?: string | null;
   /** 代理密码（草稿探测一次性传入；已保存会话后端从钥匙串读） */
   proxyPassword?: string | null;
+  /** 兼容模式（草稿探测用；已保存会话后端从 DB 读） */
+  insecureCompat?: boolean;
 }
 
 export const testConnection = (draft: TestDraft) =>

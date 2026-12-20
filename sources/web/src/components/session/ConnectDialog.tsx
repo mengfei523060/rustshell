@@ -49,6 +49,8 @@ interface FormState {
   proxyUser: string;
   /** 代理密码：仅存在于本次表单提交，永不回填 */
   proxyPass: string;
+  /** 兼容模式（PLAN §299）：老服务器追加 SHA1 kex/CBC/DSA 等遗留算法 */
+  insecureCompat: boolean;
 }
 
 const emptyForm = (defaultGroupId?: string | null): FormState => ({
@@ -66,6 +68,7 @@ const emptyForm = (defaultGroupId?: string | null): FormState => ({
   proxyPort: "1080",
   proxyUser: "",
   proxyPass: "",
+  insecureCompat: false,
 });
 
 /** 解析会话 proxy_json 到表单（编辑回填；损坏 JSON 静默忽略） */
@@ -125,6 +128,7 @@ const fromSession = (s: Session): FormState => ({
   authType: s.authType,
   keyPath: s.keyPath ?? "",
   password: "",
+  insecureCompat: s.insecureCompat,
   ...parseProxyJson(s.proxyJson),
   proxyPass: "",
 });
@@ -213,6 +217,7 @@ export default function ConnectDialog({
     password: form.password || null,
     proxyJson: buildProxyJson(form),
     proxyPassword: form.proxyPass || null,
+    insecureCompat: form.insecureCompat,
   });
 
   /** 展示测试结果；首连 pending → 弹指纹确认框 */
@@ -267,6 +272,7 @@ export default function ConnectDialog({
       authType: form.authType,
       keyPath: form.authType === "key" ? form.keyPath.trim() : null,
       proxyJson,
+      insecureCompat: form.insecureCompat,
     });
     if (!saved) {
       setErr("保存失败，详见状态栏错误信息");
@@ -522,6 +528,15 @@ export default function ConnectDialog({
               </label>
             </>
           )}
+          {/* PLAN §299 兼容模式：老服务器（CentOS 7 时代）算法协商失败时开启 */}
+          <label className="span2 proxy-toggle">
+            <input
+              type="checkbox"
+              checked={form.insecureCompat}
+              onChange={(e) => set("insecureCompat", e.target.checked)}
+            />
+            兼容模式（老服务器：追加 SHA1/CBC/DSA 等遗留算法）
+          </label>
         </div>
         {err && <div className="form-err">{err}</div>}
         {testView.kind === "ok" && (

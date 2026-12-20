@@ -71,6 +71,8 @@ CREATE TABLE history (
 
 CREATE INDEX idx_history_session ON history(session_id, ts DESC);
 "#,
+    // v3：会话级「兼容模式」开关（PLAN §299 老服务器算法兼容；0=现代算法集，1=追加 SHA1 kex/CBC/DSA 等遗留算法）
+    "ALTER TABLE sessions ADD COLUMN insecure_compat INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// 当前程序支持的迁移版本数（测试与诊断用）。

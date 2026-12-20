@@ -53,6 +53,8 @@ pub struct Session {
     pub auth_type: AuthType,
     pub key_path: Option<String>,
     pub proxy_json: Option<String>,
+    /// 兼容模式（PLAN §299）：true = KEX 追加 SHA1/CBC/DSA 等遗留算法（老服务器）
+    pub insecure_compat: bool,
     pub sort_order: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -70,6 +72,8 @@ pub struct SessionInput {
     pub auth_type: AuthType,
     pub key_path: Option<String>,
     pub proxy_json: Option<String>,
+    /// 兼容模式开关（v3 迁移列；老会话默认 false）
+    pub insecure_compat: bool,
 }
 
 /// 分组行。
@@ -82,7 +86,7 @@ pub struct Group {
 }
 
 const SESSION_COLS: &str =
-    "id, name, group_id, host, port, user_name, auth_type, key_path, proxy_json, sort_order, created_at, updated_at";
+    "id, name, group_id, host, port, user_name, auth_type, key_path, proxy_json, insecure_compat, sort_order, created_at, updated_at";
 
 fn now_millis() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -99,6 +103,7 @@ fn row_to_session(row: &rusqlite::Row) -> Result<Session> {
         auth_type: AuthType::parse(&row.get::<_, String>("auth_type")?)?,
         key_path: row.get("key_path")?,
         proxy_json: row.get("proxy_json")?,
+        insecure_compat: row.get("insecure_compat")?,
         sort_order: row.get("sort_order")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
@@ -140,8 +145,8 @@ pub fn create_session(conn: &Connection, input: &SessionInput) -> Result<Session
         |r| r.get(0),
     )?;
     conn.execute(
-        "INSERT INTO sessions (id, name, group_id, host, port, user_name, auth_type, key_path, proxy_json, sort_order, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+        "INSERT INTO sessions (id, name, group_id, host, port, user_name, auth_type, key_path, proxy_json, insecure_compat, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
         params![
             id,
             input.name,
@@ -152,6 +157,7 @@ pub fn create_session(conn: &Connection, input: &SessionInput) -> Result<Session
             input.auth_type.as_str(),
             input.key_path,
             input.proxy_json,
+            input.insecure_compat,
             max_order + 1,
             now
         ],
@@ -166,6 +172,7 @@ pub fn create_session(conn: &Connection, input: &SessionInput) -> Result<Session
         auth_type: input.auth_type,
         key_path: input.key_path.clone(),
         proxy_json: input.proxy_json.clone(),
+        insecure_compat: input.insecure_compat,
         sort_order: max_order + 1,
         created_at: now,
         updated_at: now,
@@ -175,7 +182,7 @@ pub fn create_session(conn: &Connection, input: &SessionInput) -> Result<Session
 pub fn update_session(conn: &Connection, id: &str, input: &SessionInput) -> Result<()> {
     let changed = conn.execute(
         "UPDATE sessions SET name=?2, group_id=?3, host=?4, port=COALESCE(?5, port), user_name=?6,
-                auth_type=?7, key_path=?8, proxy_json=?9, updated_at=?10
+                auth_type=?7, key_path=?8, proxy_json=?9, insecure_compat=?10, updated_at=?11
          WHERE id=?1",
         params![
             id,
@@ -187,6 +194,7 @@ pub fn update_session(conn: &Connection, id: &str, input: &SessionInput) -> Resu
             input.auth_type.as_str(),
             input.key_path,
             input.proxy_json,
+            input.insecure_compat,
             now_millis()
         ],
     )?;
@@ -593,6 +601,7 @@ mod tests {
             auth_type: AuthType::Password,
             key_path: None,
             proxy_json: None,
+            insecure_compat: false,
         }
     }
 

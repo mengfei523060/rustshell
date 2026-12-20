@@ -89,6 +89,8 @@ pub struct TestTarget {
     pub proxy: Option<ProxyConfig>,
     /// 代理密码（钥匙串；草稿探测可为 None）
     pub proxy_password: Option<String>,
+    /// 兼容模式（PLAN §299）：探测连接也走同一算法集
+    pub insecure_compat: bool,
 }
 
 /// 终端任务控制句柄（open_shell 创建；disconnect/reconnect 消费）
@@ -326,6 +328,7 @@ impl SessionManager {
             &session.user_name,
             auth,
             proxy,
+            session.insecure_compat,
         )
         .await
     }
@@ -436,7 +439,8 @@ impl SessionManager {
             user: session.user_name.clone(),
             auth,
             session_id: session.id.clone(),
-            insecure_compat: false, // 会话级兼容开关：与终端连接一致（设置接线后同步）
+            // 兼容模式随会话走：SFTP 数据连接与终端连接同一开关（PLAN §299）
+            insecure_compat: session.insecure_compat,
             known_hosts_path: None,
             policy: HostKeyPolicy::AcceptNew,
             pending: None, // 数据连接不弹指纹确认框（终端连接负责首连确认）
@@ -525,7 +529,7 @@ impl SessionManager {
             user: target.user.clone(),
             auth: target.auth.clone(),
             session_id: String::new(), // 探测连接，不关联会话
-            insecure_compat: false,
+            insecure_compat: target.insecure_compat,
             known_hosts_path: None,
             policy: HostKeyPolicy::AcceptNew,
             pending: Some(pending.clone()),
@@ -596,6 +600,7 @@ impl SessionManager {
         user: &str,
         auth: Auth,
         proxy: Option<(ProxyConfig, Option<String>)>,
+        insecure_compat: bool,
     ) -> Result<(), SshError> {
         self.set_state(&session_id, ConnState::Connecting);
         self.emit_status(&session_id, "connecting");
@@ -606,7 +611,7 @@ impl SessionManager {
             user: user.to_string(),
             auth,
             session_id: session_id.clone(),
-            insecure_compat: false, // 会话级兼容开关：P1.6 接设置后接线
+            insecure_compat, // 会话级兼容开关（v3 迁移列；老服务器追加遗留算法）
             known_hosts_path: None, // 默认 ~/.ssh/known_hosts
             policy: HostKeyPolicy::AcceptNew,
             pending: Some(pending.clone()),
