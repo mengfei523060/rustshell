@@ -27,7 +27,7 @@
 | P2 SFTP 文件管理 | 🚧 进行中 | 7/8（2.8 吞吐基准待实测） |
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
-| P5 编辑器与传输完善 | 🚧 进行中 | 1/4（5.1 完成；5.2–5.4 待） |
+| P5 编辑器与传输完善 | 🚧 进行中 | 2/4（5.1、5.2 完成；5.3–5.4 待） |
 | P6 打磨与发布 | ⬜ 未开始 | 0/9 |
 
 ## 阻塞与风险
@@ -196,7 +196,7 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 进行中（5.1 完成）、P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 进行中（5.1、5.2 完成）、P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -278,3 +278,9 @@
   - 集成：`FileBrowser.tsx` 文件双击 → 编辑器打开（目录仍进目录）+ 右键菜单顶部「✏️ 编辑」；`App.tsx` 渲染 `<RemoteEditor/>`（TransferPanel/QuickBar 后）+ 状态栏 P5；`styles.css` `editor-*` 段（`.editor-mask` z-index 1200、`.editor-modal` 92vw×86vh flex 列）
   - 构建产物：MonacoBox 独立懒加载 chunk 4.25 MB（gzip 1.1 MB）——仅首次打开编辑器加载，不影响启动（P0.2 依赖表「Monaco 懒加载」要求达成）
   - ⏳ 运行时验收（打开 nginx.conf 编辑保存、冲突弹框、Cmd+S）待 B1/GUI
+- ✅ **5.2 打包传输（tar.gz 目录打包/解包）**（15:22–15:30，后端 commit 40560c9 + 前端 3ce3744；cargo test 135/135、tsc + vite build 通过）
+  - 后端 `sftp/pack.rs`：`build_tar_gz`/`extract_tar_gz` 流式管道（BridgeRead/SendWrite/PipeRead 桥接 std↔tokio↔mpsc，spawn_blocking 执行 + AtomicBool 协作取消在条目边界检查）；远端走 `tar czf -`/`tar xzf -` 经统一 wait() 循环收流（Data 入管道、ext:1 收 stderr、ExitStatus 判退出码），10s 无消息宽限超时防静默时取消无响应；路径安全双层防护——tar-rs 0.4.47 构造侧 `append_data` 对 `../` 直接 Err + 解包侧 `unpack_in` 的 ParentDir 跳过（entry.rs:415，Ok(false)=拒绝），各有测试锁定（append_dir/append_path_with_name 参数序相反，已按 doctest 核对）
+  - `transfer.rs`：TransferKind += PackUpload/PackDownload；sem/cancel_flag 开放 pub(crate)；register/set_running/set_done/finish/emit_progress 同步开放；`ipc/pack.rs`：pack_download/pack_upload 命令（复用 transfer_cancel 取消）；transfer_retry 重构支持 Pack 分支（按 kind 重建 src 列表）
+  - 前端：`client.ts` kind 扩展 + packDownload/packUpload 封装；`TransferPanel.tsx` kindBadge 四类型徽标（📦↑/📦↓）；`FileBrowser.tsx` 目录条目右键菜单 += 📦 打包下载 / 📦 打包上传到此处（目录对话框选目标）
+  - 测试：pack 10 个（shell_quote/命令构造/roundtrip/字节精确/两种取消/空目录/穿越拒绝/手写最小 tar 验证解包侧防护/local_dir_stats）
+  - ⏳ 实测（真实服务器打包/解包/取消）归 P6.4 端到端实测（B1）
