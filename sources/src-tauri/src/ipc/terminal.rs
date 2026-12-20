@@ -53,6 +53,22 @@ pub fn term_write(
     }
 }
 
+/// 查询会话当前连接状态字符串（connecting/ready/error/closed）。
+/// 用于前端挂载 listener 后补拉一次状态：`ready` 事件在 term_open 期间
+/// 就可能发射，晚注册的 listener 会错过，导致状态栏永停「连接中…」。
+#[tauri::command]
+pub fn session_state(mgr: State<'_, SessionManager>, session_id: String) -> String {
+    use crate::ssh::manager::ConnState;
+    match mgr.state(&session_id) {
+        ConnState::Disconnected | ConnState::Closed => "closed".to_string(),
+        ConnState::Connecting | ConnState::Authenticated | ConnState::Reconnecting { .. } => {
+            "connecting".to_string()
+        }
+        ConnState::Ready => "ready".to_string(),
+        ConnState::Error { .. } => "error".to_string(),
+    }
+}
+
 /// 调整窗口尺寸（PTY window-change；前端 xterm resize 后调用）。
 #[tauri::command]
 pub fn term_resize(

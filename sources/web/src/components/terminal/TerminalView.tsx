@@ -10,7 +10,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
-import { pendingHostKey, termOpen, termResize } from "../../ipc/client";
+import { pendingHostKey, termOpen, termResize, sessionState } from "../../ipc/client";
 import { parseError } from "../../lib/errors";
 import { useSessions } from "../../stores/sessions";
 import { HostKeyConfirmDialog, type HostKeyPrompt } from "../session/HostKeyConfirmDialog";
@@ -133,6 +133,14 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
             }
           },
         );
+        // 补拉当前状态：ready 事件可能在 listener 注册前（term_open 期间）发射，
+        // 错过会让状态栏/页脚永停「连接中…」。
+        try {
+          const st = await sessionState(sessionId);
+          if (!disposed) setStatusStore(sessionId, st as ConnStatus);
+        } catch {
+          // 补拉失败忽略：后续状态事件仍会驱动
+        }
       } catch (e) {
         if (disposed) return;
         const msg = String(e);

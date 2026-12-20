@@ -94,6 +94,9 @@ export const termWrite = (sessionId: string, data: number[]) =>
   invoke<void>("term_write", { sessionId, data });
 export const termResize = (sessionId: string, cols: number, rows: number) =>
   invoke<void>("term_resize", { sessionId, cols, rows });
+/** 补拉会话当前状态（listener 注册前发射的 ready 事件会错过）。 */
+export const sessionState = (sessionId: string) =>
+  invoke<string>("session_state", { sessionId });
 export const termClose = (sessionId: string) =>
   invoke<void>("term_close", { sessionId });
 

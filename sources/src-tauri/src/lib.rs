@@ -181,6 +181,7 @@ pub fn run() {
             // P1.5 终端（PLAN §2.5）
             ipc::terminal::term_open,
             ipc::terminal::term_write,
+            ipc::terminal::session_state,
             ipc::terminal::term_resize,
             ipc::terminal::term_close,
             // P2.1 SFTP 数据连接（PLAN §2.1/§2.5）

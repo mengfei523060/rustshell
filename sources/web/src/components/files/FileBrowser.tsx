@@ -374,7 +374,11 @@ export default function FileBrowser() {
             {sorted.length === 0 && !loading && (
               <tr>
                 <td colSpan={4} className="file-empty">
-                  {cwd === null ? "连接中…" : "（空目录）"}
+                  {cwd === null
+                    ? dataConn === "Ready"
+                      ? "（空目录 · 终端未上报路径）"
+                      : "连接中…"
+                    : "（空目录）"}
                 </td>
               </tr>
             )}
