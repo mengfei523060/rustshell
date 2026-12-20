@@ -8,12 +8,12 @@ import { useMonitor } from "../../stores/monitor";
 import { usePing } from "../../stores/ping";
 import type { SampleMetrics } from "../../ipc/client";
 
-/** 字节（输入 KB）→ 人类可读。 */
+/** 容量（输入 KB）→ 人类可读。阈值与除数必须对齐：≥1TB / ≥1GB / ≥1MB / 否则 K。 */
 function fmtKb(kb: number): string {
-  if (kb >= 1024 * 1024) return `${(kb / 1024 / 1024).toFixed(1)}T`;
-  if (kb >= 1024) return `${(kb / 1024).toFixed(1)}G`;
-  if (kb >= 1) return `${Math.round(kb)}M`;
-  return `${Math.round(kb * 1024)}K`;
+  if (kb >= 1024 * 1024 * 1024) return `${(kb / 1024 / 1024 / 1024).toFixed(1)}T`;
+  if (kb >= 1024 * 1024) return `${(kb / 1024 / 1024).toFixed(1)}G`;
+  if (kb >= 1024) return `${(kb / 1024).toFixed(1)}M`;
+  return `${Math.round(kb)}K`;
 }
 
 /** 速率（B/s）→ 人类可读（1.4K / 123K / 1.2M）。 */

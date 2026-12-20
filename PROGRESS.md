@@ -428,3 +428,9 @@
 - `styles.css` `.status-card`：去 `background/border/border-radius`，改 `margin: -12px -12px 10px; padding: 10px 12px 8px; border-bottom: 1px solid var(--border)` 通栏分隔线（负margin 抵消侧栏 padding 使线通到边）。
 - `stores/files.ts` `open` 默认 `false → true`：文件面板默认打开（互斥逻辑不变：与监控/命令面板不同屏展开）。
 - 验证：vite build 通过；.app 重建重签重启；GUI 实测未连接态（提示条+分隔线）与连接态（指标区+分隔线+终端+默认打开的文件面板已列目录）均符合。
+
+### P6.16 侧栏监控容量单位修复（19:59）
+
+- 用户报「左侧栏监控容量单位错误」。根因：`ServerStatusCard.tsx` 的 `fmtKb`（输入 KB）阈值与除数错位一档——≥1024²KB（即 1GB）就除 1024² 标「T」、≥1024KB（1MB）除 1024 标「G」、≥1KB 标「M」，导致 128G 内存显示成「121.4T」级、磁盘同错。
+- 修复为对齐阶梯：≥1024³KB→T、≥1024²KB→G、≥1024KB→M、否则 K。（`MonitorPanel.tsx` 的同名函数阶梯本就正确，未动。）
+- 验证：.app 重建重签重启，连 192.168.10.196（128G 内存/936.8G 盘）实测侧栏 MEM 40% 48.6G/121.4G、Swap 0% 0K/8.0G、盘 172.7G/936.8G 86%，百分比与容量自洽。
