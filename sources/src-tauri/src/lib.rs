@@ -39,21 +39,32 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            // P0 步骤 0.3：日志写应用数据目录（macOS: ~/Library/Application Support/<id>/logs）
-            // 注意：tauri 2.x 的 app_log_dir() 返回 Result<PathBuf, tauri::Error>
-            match app.path().app_log_dir() {
-                Ok(log_dir) => {
-                    let _ = std::fs::create_dir_all(&log_dir);
-                    let file_appender = tracing_appender::rolling::daily(&log_dir, "rustshell.log");
+            // P0 步骤 0.3：日志写应用日志目录（macOS: ~/Library/Logs/<id>/）
+            // tauri 2.x 的 app_log_dir() 返回 Result；目录创建也可能失败（如沙箱限制）——
+            // 任一步失败都回退 stderr，日志初始化绝不允许 panic 拖垮应用。
+            let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "rustshell=debug,info".into());
+            let log_dir = app
+                .path()
+                .app_log_dir()
+                .map_err(|e| e.to_string())
+                .and_then(|dir| {
+                    std::fs::create_dir_all(&dir)
+                        .map(|_| dir)
+                        .map_err(|e| e.to_string())
+                });
+            match log_dir {
+                Ok(dir) => {
+                    let file_appender = tracing_appender::rolling::daily(&dir, "rustshell.log");
                     tracing_subscriber::fmt()
                         .with_writer(file_appender)
-                        .with_env_filter(
-                            tracing_subscriber::EnvFilter::try_from_default_env()
-                                .unwrap_or_else(|_| "rustshell=debug,info".into()),
-                        )
+                        .with_env_filter(env_filter)
                         .init();
                 }
-                Err(e) => eprintln!("日志目录不可用，回退到 stderr：{e}"),
+                Err(e) => {
+                    eprintln!("日志目录不可用（{e}），回退到 stderr");
+                    tracing_subscriber::fmt().with_env_filter(env_filter).init();
+                }
             }
             tracing::info!(
                 "RustShell v{} 启动（{}）",

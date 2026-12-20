@@ -53,7 +53,7 @@
   - npm 依赖装好（@xterm/xterm + addon-fit/addon-search、echarts、zustand、monaco、@monaco-editor/react）；`tauri icon` 全套图标生成（icns/ico/PNG 各尺寸/iOS/Android）
   - src-tauri `cargo check --all-targets` 通过（修复：tauri 2.x `app.path().app_log_dir()` 返回 `Result<PathBuf, Error>`，改 match + stderr 回退）
 - ✅ **0.3 后端模块骨架 + tracing**（10:53–11:06）：按 PLAN §2.3 建 21 个模块占位（ipc×8、ssh×3、sftp×3、monitor×3、netdiag×2、store×2）+ state/error/creds/templates/integration；tracing 写应用日志目录。`cargo check --all-targets` 通过 ✅
-- 🚧 **0.4 四区布局 + IPC 往返**（10:53–11:09）：App.tsx 四区骨架（Sidebar│TabBar│工作区│StatusBar）暗色样式；`app_info` command 验证 invoke+serde 往返。🚧 运行时验证进行中：vite 已起（:1420，终端 pty-1），`tauri dev --no-dev-server` 编译中（pty-3），窗口将自动弹出
+- 🚧 **0.4 四区布局 + IPC 往返**（10:53–11:10）：App.tsx 四区骨架（Sidebar│TabBar│工作区│StatusBar）暗色样式；`app_info` command 验证 invoke+serde 往返。运行时验证：vite 已起（:1420，pty-1）；首次 `tauri dev --no-dev-server` 编译通过（26s）但应用 panic——会话沙箱禁写 ~/Library，tracing-appender 创建日志目录失败即 panic。✅ 已修：lib.rs 日志初始化改为 app_log_dir + create_dir_all 链式 Result，失败回退 stderr（日志初始化绝不拖垮应用）。重新启动验证中
 - 🚧 **0.5 CI 工作流**（10:53）：`sources/ci/ci.yml` 三平台矩阵（cargo check + npm build + cargo test）已写；本地 git 已就绪，激活待远端仓库（尚未配置 GitHub remote）
 - 🚧 **0.6 russh spike**（10:53–11:06）
   - 按 russh 0.66.2 真实 API 重写；`cargo check` / `cargo build --release` 通过（二进制 `sources/spike/target/release/russh-spike`；遗留 2 个 `mut` 冗余警告）
