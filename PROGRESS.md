@@ -28,7 +28,7 @@
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
 | P5 编辑器与传输完善 | ✅ 完成 | 4/4（5.1–5.4 全部完成） |
-| P6 打磨与发布 | 🚧 进行中 | 3/9（6.1 代理、6.2 主题、6.3 设置中心完成；语言 zh/en 延后） |
+| P6 打磨与发布 | 🚧 进行中 | 4/9（6.1 代理、6.2 主题、6.3 设置中心、6.8 日志完成；语言 zh/en 延后） |
 
 ## 阻塞与风险
 
@@ -321,4 +321,9 @@
   - 监控：采样间隔 1-60 秒——持久化 `monitor.intervalSec` + 立即同步 monitor store `setIntervalMs`（采样中自动以新间隔重启；load 时同样同步）
   - 传输：并发 1-10——lib.rs setup 启动读 `transfer.concurrency` → `TransferManager::with_concurrency(clamp(1,10))`（**重启生效**，UI 已注记）；删 `TransferManager::new()`（dead_code）只留带参构造
   - **偏差**：语言 zh/en（PLAN 6.3 清单）本轮延后——全量 i18n 工作量大且 MVP 用户为中文运维，记入待办
-- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.5 打包完善（DMG 需沙箱外 hdiutil 权限，.app 已手动构建至根目录）、6.6 签名（需证书）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、6.8 日志导出（tracing 已有基础）、6.9 文档（README/用户手册/FAQ）、端到端实测（B1）
+- ✅ **6.8 日志导出与崩溃兜底**（16:20–16:22；cargo test 142/142、tsc + vite build 通过）
+  - `ipc/logs.rs`：`log_dir`（日志目录展示）+ `export_logs`（`latest_log_file` 按 mtime 取最新一份复制到保存框路径；无日志文件明确报错——stderr 回退模式）；2 测试（mtime 最新选择/空目录与缺失目录不 panic）
+  - lib.rs：注册两命令 + **panic hook 崩溃兜底**（payload+location 写 stderr 与 `tracing::error!`，不改变默认 panic 行为）
+  - 前端：`client.ts` `logDir`/`exportLogs`；`SettingsPanel` 日志区（目录展示 + 导出按钮，`@tauri-apps/plugin-dialog` `save` 选路径，取消静默）；`styles.css` `.log-dir`/`.log-msg`
+  - 日志本体沿用 P0 步 0.3：`tracing_appender::rolling::daily`（`app_log_dir`，探针验证可写性，失败回退 stderr）；`dialog:default` 权限已含 save，无需改 capabilities
+- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.5 打包完善（DMG 需沙箱外 hdiutil 权限，.app 已手动构建至根目录）、6.6 签名（需证书）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、6.9 文档（README/用户手册/FAQ）、端到端实测（B1）
