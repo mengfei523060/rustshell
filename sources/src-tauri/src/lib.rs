@@ -101,6 +101,9 @@ pub fn run() {
                 }
                 Err(e) => tracing::error!("SQLite 初始化失败（会话存储不可用）：{e:#}"),
             }
+            // P1.4：会话连接管理器（全局单例；即使 DB 初始化失败也可用，
+            // 连接命令会在 DB 查询处正常报错）
+            app.manage(ssh::manager::SessionManager::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -117,7 +120,15 @@ pub fn run() {
             // P1.3 凭据（钥匙串）
             ipc::credentials::set_credential,
             ipc::credentials::clear_credential,
-            ipc::credentials::has_credential
+            ipc::credentials::has_credential,
+            // P1.4 连接核心（PLAN §2.5）
+            ipc::sessions::test_connection,
+            ipc::sessions::connect_session,
+            ipc::sessions::disconnect_session,
+            ipc::sessions::reconnect_session,
+            ipc::sessions::conn_states,
+            ipc::sessions::confirm_host_key,
+            ipc::sessions::reject_host_key
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

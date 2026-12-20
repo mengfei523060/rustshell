@@ -1,2 +1,585 @@
-//! russh 连接核心（P1 实现，PLAN §3.2）：认证 Handler（密码/公钥/keyboard-interactive）、
-//! known_hosts 校验与指纹确认、代理 stream 包装（SOCKS5/HTTP CONNECT）、keepalive。
+//! russh 连接核心（PLAN §2.1 / §2.3 / §3.2 / §3.11）
+//!
+//! 职责：
+//! - 认证三分支：密码 / 公钥（密钥文件）/ keyboard-interactive（PLAN §1.4、§3.2）；
+//!   密码一律由 manager 从钥匙串取出注入，绝不经前端明文回传。
+//! - known_hosts 校验（§3.2）：相符 → 放行；不匹配 → 拒绝（中间人防护，不可省）；
+//!   未知主机 → **不自动记录**：服务器公钥暂存到 pending 通道并返回 `UnknownNew`，
+//!   由前端弹指纹确认框，用户接受后 manager 调 `learn_known_hosts_path` 写入。
+//! - keepalive（§3.11）与会话级「兼容模式」（老服务器追加 SHA1/CBC/DSA 算法）。
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use russh::client::{self, AuthResult, Handler, KeyboardInteractiveAuthResponse};
+use russh::keys::{self, Algorithm, HashAlg, PublicKey, PublicKeyOrCertificate};
+
+/// AcceptNew 策略下服务器公钥的暂存通道：
+/// 首连时 `check_server_key` 把密钥放入此处并返回 `HostKeyError::UnknownNew`，
+/// 用户在前端确认指纹后由 manager 取出并写入 known_hosts（PLAN §3.2）。
+pub type PendingHostKeySink = Arc<Mutex<Option<PublicKey>>>;
+
+/// 主机密钥校验策略（PLAN §3.2）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HostKeyPolicy {
+    /// 首次连接 → 指纹确认框 → 用户接受后记录（默认）
+    AcceptNew,
+    /// 未知主机一律拒绝（用户自行维护 known_hosts）
+    Strict,
+    /// 跳过校验（不安全，仅测试/内网实验用）
+    Off,
+}
+
+impl Default for HostKeyPolicy {
+    fn default() -> Self {
+        Self::AcceptNew
+    }
+}
+
+/// 认证方式（密码 / 公钥 / keyboard-interactive 三分支，PLAN §1.4）
+#[derive(Debug, Clone)]
+pub enum Auth {
+    /// 密码认证；密码来自钥匙串（manager 注入）
+    Password(String),
+    /// 公钥认证（密钥文件）；passphrase 为加密私钥的口令（同样来自钥匙串）
+    KeyFile {
+        path: PathBuf,
+        passphrase: Option<String>,
+    },
+    /// keyboard-interactive：对服务器每个质询以钥匙串存储的密码应答。
+    /// MFA/OTP 多因子质询暂不支持（P1.4 范围外，见 PROGRESS.md）。
+    KeyboardInteractive { password: String },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SshError {
+    #[error("SSH 传输错误：{0}")]
+    Transport(#[from] russh::Error),
+    #[error(transparent)]
+    HostKey(#[from] HostKeyError),
+    #[error("{0}")]
+    Other(String),
+}
+
+/// 主机密钥相关错误（PLAN §3.2：不匹配一律拒绝并告警）
+#[derive(Debug, thiserror::Error)]
+pub enum HostKeyError {
+    /// Strict 策略：未知主机，拒绝连接。
+    #[error("未知主机 {host}:{port}（指纹 {fingerprint}，{algorithm}），strict 模式拒绝连接")]
+    Unknown {
+        host: String,
+        port: u16,
+        fingerprint: String,
+        algorithm: String,
+    },
+    /// AcceptNew 策略：首次连接，公钥已入 pending 通道，等待用户指纹确认。
+    #[error("首次连接 {host}:{port}，指纹 {fingerprint}（{algorithm}），等待用户确认")]
+    UnknownNew {
+        host: String,
+        port: u16,
+        fingerprint: String,
+        algorithm: String,
+    },
+    /// known_hosts 中已记录但密钥不同：可能中间人攻击，拒绝。
+    #[error("{host}:{port} 主机密钥不匹配（known_hosts 第 {line} 行），疑似中间人攻击，拒绝连接")]
+    Changed { host: String, port: u16, line: usize },
+    /// 服务器出示证书而非裸公钥（暂不支持，P2+ 再评估）
+    #[error("服务器出示证书而非公钥：{host}（暂不支持）")]
+    UnsupportedCertificate { host: String },
+    #[error("known_hosts 读取失败：{0}")]
+    Io(String),
+}
+
+/// russh Handler：主机密钥校验 + known_hosts 比对。
+///
+/// 注意：russh 的 `check_server_key` 默认实现返回 `Ok(false)`（拒绝），必须覆写。
+/// host/port/策略/known_hosts 路径均作为字段注入（handler 拿不到连接参数）。
+pub struct SshHandler {
+    host: String,
+    port: u16,
+    known_hosts_path: PathBuf,
+    policy: HostKeyPolicy,
+    /// AcceptNew 暂存通道（None = 测试/无需确认流程）
+    pending: Option<PendingHostKeySink>,
+}
+
+impl SshHandler {
+    pub fn new(
+        host: impl Into<String>,
+        port: u16,
+        known_hosts_path: PathBuf,
+        policy: HostKeyPolicy,
+    ) -> Self {
+        Self {
+            host: host.into(),
+            port,
+            known_hosts_path,
+            policy,
+            pending: None,
+        }
+    }
+
+    pub fn new_with_pending(
+        host: impl Into<String>,
+        port: u16,
+        known_hosts_path: PathBuf,
+        policy: HostKeyPolicy,
+        pending: PendingHostKeySink,
+    ) -> Self {
+        Self {
+            host: host.into(),
+            port,
+            known_hosts_path,
+            policy,
+            pending: Some(pending),
+        }
+    }
+}
+
+impl Handler for SshHandler {
+    type Error = SshError;
+
+    async fn check_server_key(
+        &mut self,
+        server_public_key: &PublicKeyOrCertificate,
+    ) -> Result<bool, Self::Error> {
+        let host = self.host.clone();
+        let port = self.port;
+        let PublicKeyOrCertificate::PublicKey { key, .. } = server_public_key else {
+            return Err(SshError::HostKey(HostKeyError::UnsupportedCertificate {
+                host,
+            }));
+        };
+        // OpenSSH 同款指纹（SHA256:xxx）与算法名，供前端确认框展示
+        let fingerprint = fingerprint_of(key);
+        let algorithm = key.algorithm().to_string();
+
+        match keys::known_hosts::check_known_hosts_path(
+            &host,
+            port,
+            key,
+            &self.known_hosts_path,
+        ) {
+            Ok(true) => {
+                tracing::debug!(host, port, "host key 与 known_hosts 相符");
+                Ok(true)
+            }
+            Ok(false) => match self.policy {
+                HostKeyPolicy::Off => {
+                    tracing::warn!(host, port, %fingerprint, "host key 策略=off，跳过校验");
+                    Ok(true)
+                }
+                HostKeyPolicy::Strict => {
+                    tracing::error!(host, port, %fingerprint, "未知主机密钥，strict 模式拒绝");
+                    Err(SshError::HostKey(HostKeyError::Unknown {
+                        host,
+                        port,
+                        fingerprint,
+                        algorithm,
+                    }))
+                }
+                HostKeyPolicy::AcceptNew => {
+                    // 不自动写入 known_hosts：暂存待用户确认（PLAN §3.2）
+                    if let Some(sink) = &self.pending {
+                        *sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
+                    }
+                    tracing::info!(host, port, %fingerprint, "首次连接，等待指纹确认");
+                    Err(SshError::HostKey(HostKeyError::UnknownNew {
+                        host,
+                        port,
+                        fingerprint,
+                        algorithm,
+                    }))
+                }
+            },
+            Err(keys::Error::KeyChanged { line }) => {
+                tracing::error!(host, port, line, "host key 不匹配——疑似中间人攻击");
+                Err(SshError::HostKey(HostKeyError::Changed { host, port, line }))
+            }
+            Err(e) => Err(SshError::HostKey(HostKeyError::Io(e.to_string()))),
+        }
+    }
+}
+
+/// 已建立的 SSH 会话（终端连接）。
+/// 数据连接（SFTP/监控）在 P2 懒建立，由 manager 以独立 Session 管理。
+/// 字段供 P1.5 term_bridge（shell 通道）与 P2 数据连接使用。
+#[allow(dead_code)]
+pub struct Session {
+    pub handle: client::Handle<SshHandler>,
+    pub session_id: String,
+    pub host: String,
+    pub port: u16,
+}
+
+impl Session {
+    #[allow(dead_code)] // P1.5/P2 使用
+    pub fn peer(&self) -> (&str, u16) {
+        (&self.host, self.port)
+    }
+}
+
+/// 连接参数（manager 组装；密码类字段来自钥匙串，绝不回前端）
+#[derive(Debug, Clone)]
+pub struct ConnectParams {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub auth: Auth,
+    /// 会话 ID（空字符串 = 探测连接，如 test_connection）
+    pub session_id: String,
+    /// 会话级兼容模式（PLAN §3.2：老服务器追加 SHA1/CBC/DSA）
+    pub insecure_compat: bool,
+    /// known_hosts 路径；None = ~/.ssh/known_hosts
+    pub known_hosts_path: Option<PathBuf>,
+    pub policy: HostKeyPolicy,
+    /// AcceptNew 暂存通道（manager 持有；收到 UnknownNew 后从中取回密钥）
+    pub pending: Option<PendingHostKeySink>,
+}
+
+/// 建立 SSH 连接：TCP → KEX → 主机密钥校验 → 认证。
+/// 认证失败或主机密钥异常时返回 Err 并释放底层连接。
+pub async fn connect(params: ConnectParams) -> Result<Session, SshError> {
+    let known_hosts_path = params
+        .known_hosts_path
+        .clone()
+        .unwrap_or_else(default_known_hosts_path);
+    let config = build_config(params.insecure_compat);
+    let handler = match &params.pending {
+        Some(sink) => SshHandler::new_with_pending(
+            params.host.clone(),
+            params.port,
+            known_hosts_path,
+            params.policy,
+            sink.clone(),
+        ),
+        None => SshHandler::new(
+            params.host.clone(),
+            params.port,
+            known_hosts_path,
+            params.policy,
+        ),
+    };
+    let host = params.host.clone();
+    let port = params.port;
+    let mut handle = client::connect(config, (host.as_str(), port), handler).await?;
+    tracing::info!(host, port, "KEX 完成，开始认证");
+
+    let result = match &params.auth {
+        Auth::Password(pw) => {
+            handle
+                .authenticate_password(params.user.as_str(), pw.as_str())
+                .await?
+        }
+        Auth::KeyFile { path, passphrase } => {
+            let key = keys::load_secret_key(path, passphrase.as_deref()).map_err(|e| {
+                SshError::Other(format!("私钥加载失败 {}：{e}", path.display()))
+            })?;
+            handle
+                .authenticate_publickey(
+                    params.user.as_str(),
+                    keys::PrivateKeyWithHashAlg::new(Arc::new(key), None),
+                )
+                .await?
+        }
+        Auth::KeyboardInteractive { password } => {
+            keyboard_interactive(&mut handle, &params.user, password).await?;
+            AuthResult::Success
+        }
+    };
+
+    match result {
+        AuthResult::Success => {
+            tracing::info!(host, port, session_id = %params.session_id, "SSH 认证成功");
+            Ok(Session {
+                handle,
+                session_id: params.session_id,
+                host,
+                port,
+            })
+        }
+        AuthResult::Failure {
+            remaining_methods, ..
+        } => {
+            // MethodSet 为私有类型，仅能 Debug 展示
+            Err(SshError::Other(format!(
+                "认证失败，服务器允许的方法：{remaining_methods:?}"
+            )))
+        }
+    }
+}
+
+/// keyboard-interactive 认证循环（PLAN §3.2）：
+/// 对服务器每个质询以钥匙串密码应答；MFA/OTP 暂不支持。
+async fn keyboard_interactive(
+    handle: &mut client::Handle<SshHandler>,
+    user: &str,
+    password: &str,
+) -> Result<(), SshError> {
+    let mut resp = handle
+        .authenticate_keyboard_interactive_start(user, Option::<String>::None)
+        .await?;
+    loop {
+        resp = match resp {
+            KeyboardInteractiveAuthResponse::Success => return Ok(()),
+            KeyboardInteractiveAuthResponse::Failure {
+                partial_success, ..
+            } => {
+                return Err(SshError::Other(if partial_success {
+                    "keyboard-interactive：第一阶段通过，仍需进一步认证（暂不支持 MFA）".into()
+                } else {
+                    "keyboard-interactive 认证失败".into()
+                }));
+            }
+            KeyboardInteractiveAuthResponse::InfoRequest {
+                instructions, prompts, ..
+            } => {
+                if !instructions.is_empty() {
+                    tracing::info!(target: "ssh", instructions, "KI 服务器提示");
+                }
+                let responses = vec![password.to_string(); prompts.len()];
+                handle
+                    .authenticate_keyboard_interactive_respond(responses)
+                    .await?
+            }
+        };
+    }
+}
+
+/// 构建 russh 配置：keepalive（§3.11）+ 可选兼容模式。
+pub fn build_config(insecure_compat: bool) -> Arc<client::Config> {
+    let config = client::Config {
+        inactivity_timeout: Some(Duration::from_secs(60)),
+        keepalive_interval: Some(Duration::from_secs(30)), // §3.11：30s 一次
+        keepalive_max: 3,                                  // 连续 3 次无响应判离线
+        preferred: if insecure_compat {
+            legacy_preferred()
+        } else {
+            russh::Preferred::DEFAULT.clone()
+        },
+        ..Default::default()
+    };
+    Arc::new(config)
+}
+
+/// 兼容模式（PLAN §3.2，CentOS 7 时代老服务器）：
+/// 在默认现代算法集基础上追加 SHA1 kex / CBC / SHA1 MAC / DSA。
+/// kex 与 key 的遗留项放前面（老服务器通常只支持这些），cipher/mac 放后面
+/// （双方都支持时仍优先现代算法）。
+fn legacy_preferred() -> russh::Preferred {
+    let base = russh::Preferred::DEFAULT.clone();
+    russh::Preferred {
+        kex: [
+            vec![
+                russh::kex::DH_G14_SHA1,
+                russh::kex::DH_G1_SHA1,
+                russh::kex::DH_GEX_SHA1,
+            ],
+            base.kex.to_vec(),
+        ]
+        .concat()
+        .into(),
+        key: [vec![Algorithm::Dsa], base.key.to_vec()].concat().into(),
+        cipher: [
+            base.cipher.to_vec(),
+            vec![
+                russh::cipher::AES_256_CBC,
+                russh::cipher::AES_192_CBC,
+                russh::cipher::AES_128_CBC,
+            ],
+        ]
+        .concat()
+        .into(),
+        mac: [
+            base.mac.to_vec(),
+            vec![
+                russh::mac::HMAC_SHA256,
+                russh::mac::HMAC_SHA1,
+                russh::mac::HMAC_SHA1_ETM,
+            ],
+        ]
+        .concat()
+        .into(),
+        ..base
+    }
+}
+
+/// ~/.ssh/known_hosts（与 OpenSSH 一致）
+pub fn default_known_hosts_path() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(|h| Path::new(&h).join(".ssh").join("known_hosts"))
+        .unwrap_or_else(|| PathBuf::from(".ssh/known_hosts"))
+}
+
+/// OpenSSH 同款指纹（`SHA256:xxx`），供前端指纹确认框展示
+pub fn fingerprint_of(key: &PublicKey) -> String {
+    key.fingerprint(HashAlg::Sha256).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use russh::keys::known_hosts::{check_known_hosts_path, learn_known_hosts_path};
+
+    // 取自 russh 自带测试的 ed25519 公钥。
+    // 注意：不能带注释——ssh-key 0.7.1 的 PublicKey PartialEq 派生包含 comment，
+    // 而 known_hosts 解析（parse_public_key_base64）只取 base64、注释必丢，
+    // 带注释的密钥 round-trip 后必判 KeyChanged（误报中间人）。
+    // 生产语义一致：服务器推送的密钥与 known_hosts 记录均无注释。
+    const KEY_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+    const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X";
+
+    fn parse(s: &str) -> PublicKey {
+        PublicKey::from_openssh(s).expect("测试公钥应可解析")
+    }
+
+    fn pkoc(key: &PublicKey) -> PublicKeyOrCertificate {
+        PublicKeyOrCertificate::from(key.clone())
+    }
+
+    /// 每测试独立的临时 known_hosts（并行安全），用后即删
+    fn temp_known_hosts(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "rustshell-known-hosts-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&p);
+        p
+    }
+
+    fn cleanup(p: &Path) {
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[tokio::test]
+    async fn known_host_match_passes() {
+        let path = temp_known_hosts("match");
+        let key = parse(KEY_A);
+        learn_known_hosts_path("host-a", 22, &key, &path).unwrap();
+
+        let mut h = SshHandler::new("host-a", 22, path.clone(), HostKeyPolicy::AcceptNew);
+        assert!(h.check_server_key(&pkoc(&key)).await.unwrap());
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn accept_new_pends_key_then_confirms() {
+        let path = temp_known_hosts("acceptnew");
+        let key = parse(KEY_A);
+        let pending: PendingHostKeySink = Arc::new(Mutex::new(None));
+
+        // 首连：文件不存在 → UnknownNew，密钥入 pending，不写文件
+        let mut h = SshHandler::new_with_pending(
+            "host-b",
+            22,
+            path.clone(),
+            HostKeyPolicy::AcceptNew,
+            pending.clone(),
+        );
+        let err = h.check_server_key(&pkoc(&key)).await.unwrap_err();
+        match &err {
+            SshError::HostKey(HostKeyError::UnknownNew {
+                fingerprint,
+                algorithm,
+                ..
+            }) => {
+                assert_eq!(fingerprint, &fingerprint_of(&key));
+                assert_eq!(algorithm, "ssh-ed25519");
+            }
+            other => panic!("应为 UnknownNew，实际：{other:?}"),
+        }
+        assert!(pending.lock().unwrap().is_some());
+        assert!(!path.exists(), "AcceptNew 不得自动写入 known_hosts");
+
+        // 模拟用户在前端确认指纹 → manager 写入
+        learn_known_hosts_path("host-b", 22, &key, &path).unwrap();
+        let mut h2 =
+            SshHandler::new("host-b", 22, path.clone(), HostKeyPolicy::AcceptNew);
+        assert!(h2.check_server_key(&pkoc(&key)).await.unwrap());
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn strict_rejects_unknown() {
+        let path = temp_known_hosts("strict");
+        let key = parse(KEY_A);
+        let mut h = SshHandler::new("host-c", 22, path, HostKeyPolicy::Strict);
+        match h.check_server_key(&pkoc(&key)).await.unwrap_err() {
+            SshError::HostKey(HostKeyError::Unknown { .. }) => {}
+            other => panic!("应为 Unknown，实际：{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn off_allows_unknown() {
+        let path = temp_known_hosts("off");
+        let key = parse(KEY_A);
+        let mut h = SshHandler::new("host-d", 22, path, HostKeyPolicy::Off);
+        assert!(h.check_server_key(&pkoc(&key)).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn changed_key_rejected() {
+        let path = temp_known_hosts("changed");
+        let key_a = parse(KEY_A);
+        let key_b = parse(KEY_B);
+        learn_known_hosts_path("host-e", 22, &key_a, &path).unwrap();
+
+        let mut h = SshHandler::new("host-e", 22, path.clone(), HostKeyPolicy::AcceptNew);
+        match h.check_server_key(&pkoc(&key_b)).await.unwrap_err() {
+            SshError::HostKey(HostKeyError::Changed { line, .. }) => assert!(line >= 1),
+            other => panic!("应为 Changed，实际：{other:?}"),
+        }
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn nonstandard_port_uses_bracket_form() {
+        let path = temp_known_hosts("port");
+        let key = parse(KEY_A);
+        // [host]:2222 形式记录，仅 2222 端口匹配
+        learn_known_hosts_path("host-f", 2222, &key, &path).unwrap();
+        assert!(check_known_hosts_path("host-f", 2222, &key, &path).unwrap());
+        // 22 端口不匹配 → Strict 拒绝
+        let mut h = SshHandler::new("host-f", 22, path.clone(), HostKeyPolicy::Strict);
+        assert!(h.check_server_key(&pkoc(&key)).await.is_err());
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn fingerprint_is_openssh_format() {
+        let key = parse(KEY_A);
+        let fp = fingerprint_of(&key);
+        assert!(fp.starts_with("SHA256:"), "实际：{fp}");
+        // SHA256: + 43 字符（32 字节 base64 去填充）
+        assert_eq!(fp.len(), 50);
+    }
+
+    #[test]
+    fn keepalive_config_matches_plan() {
+        let cfg = build_config(false);
+        assert_eq!(cfg.keepalive_interval, Some(Duration::from_secs(30)));
+        assert_eq!(cfg.keepalive_max, 3);
+        // 默认不含 SHA1 kex
+        assert!(!cfg.preferred.kex.contains(&russh::kex::DH_G14_SHA1));
+        assert!(!cfg.preferred.cipher.contains(&russh::cipher::AES_256_CBC));
+    }
+
+    #[test]
+    fn compat_config_adds_legacy_algorithms() {
+        let cfg = build_config(true);
+        assert!(cfg.preferred.kex.contains(&russh::kex::DH_G14_SHA1));
+        assert!(cfg.preferred.kex.contains(&russh::kex::DH_G1_SHA1));
+        assert!(cfg.preferred.key.contains(&Algorithm::Dsa));
+        assert!(cfg.preferred.cipher.contains(&russh::cipher::AES_256_CBC));
+        assert!(cfg.preferred.mac.contains(&russh::mac::HMAC_SHA1));
+        // 现代算法仍保留
+        assert!(cfg.preferred.kex.contains(&russh::kex::CURVE25519));
+        assert!(cfg
+            .preferred
+            .cipher
+            .contains(&russh::cipher::CHACHA20_POLY1305));
+    }
+}

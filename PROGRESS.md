@@ -90,6 +90,15 @@
   - ⚠️ 沙箱限制：agent 会话沙箱拒绝钥匙串**写**操作（查询可用），故沙箱内启动的 App 实例保存密码会报「钥匙串写入失败」；验收需非沙箱实例（已用提权后台任务启动 `tauri dev --no-dev-server`）
   - ⏳ 待办：用户验收——新建连接填密码保存 → 「钥匙串访问」搜 rustshell 可见条目 → 重启 App 密码仍在
 
+- 🚧 **1.4 russh 连接核心（认证三分支/known_hosts/状态机/keepalive）**（12:05–12:22，代码完成+24/24 单测通过；真实服务器验证待用户提供测试服务器）
+  - `sources/src-tauri/src/ssh/client.rs`（全文重写）：`SshHandler`（check_server_key 走 russh `check_known_hosts_path`）；三策略 `HostKeyPolicy{AcceptNew(默认)/Strict/Off}`——**AcceptNew 不自动写 known_hosts**：密钥入 pending sink + 返回 `HostKeyError::UnknownNew`（含 OpenSSH 同款 `SHA256:` 指纹+算法名），等前端确认框 → `confirm_host_key` IPC 才落盘；`Auth{Password/KeyFile{path,passphrase}/KeyboardInteractive{password}}` 三分支（PLAN §1.4，无 agent）；`SshError{Transport/HostKey/Other}` + `HostKeyError{Unknown/UnknownNew/Changed/UnsupportedCertificate/Io}`；`connect()`：kex → 三分支认证 → `Session{handle,session_id,host,port}`；KI 以密码逐 prompt 应答（MFA 不支持→明确报错）；`build_config`：keepalive 30s×3、inactivity 60s（§3.11）；`legacy_preferred()` 兼容模式（kex 前置 DH_G14/G1/GEX_SHA1、key 前置 Dsa、cipher 后置 AES-CBC、mac 后置 HMAC-SHA1 系——老服务器兼容，§3.2）；`fingerprint_of`、`default_known_hosts_path`（$HOME/.ssh/known_hosts）
+  - `sources/src-tauri/src/ssh/manager.rs`（新增）：`SessionManager{states,sessions,errors,pending_host_keys}`（Mutex<HashMap>，Default）；`ConnState` 状态机 Disconnected/Connecting/Authenticated/Ready/Closed/Error{message}/Reconnecting{attempt}（§2.1）；`assemble_auth`（草稿密码优先，否则 keyring `spawn_blocking` 读取，§2.2；空凭据明确报错）；`connect/disconnect/reconnect/test/do_connect`；`test()` 探测不回显（成功→ok+known=true+立即 drop 句柄；UnknownNew→存 pending+pending=true）；`confirm_host_key`（learn 落盘默认路径）/`reject_host_key`/`pending_host_key`（前端确认框数据源）
+  - `sources/src-tauri/src/ipc/sessions.rs`（追加）：`TestDraft` DTO + 7 命令 `test_connection/connect_session/disconnect_session/reconnect_session/conn_states/confirm_host_key/reject_host_key`（lib.rs 注册；`test_connection` 支持 session_id 或草稿两种入参，port 默认 22）
+  - `lib.rs` setup：`app.manage(ssh::manager::SessionManager::default())`（DB 失败也可用）
+  - ✅ **`cargo test --lib` 24/24 通过**（新增 14：client 9——match/accept-new 暂存后确认/strict 拒绝/off 放行/changed 拒绝/非标端口 [host]:port/指纹格式/keepalive 配置/兼容模式；manager 5——状态机默认与迁移/Error 记录/pending 往返/confirm 无记录报错/disconnect 幂等）；`cargo check --all-targets` 零错误（前向 API 加 `#[allow(dead_code)]` 注明 P1.5/P2 使用）
+  - 🔧 修复记录：`russh::Preferred` 在 crate 根不在 client 模块；`TRIPLE_DES_CBC` 被 `cipher-3des` feature 门控（默认不可用→从兼容列表移除）；闭包内 `.await` → 模块级 `async fn keyring_get`；`do_connect` 返回 Session 被 move → 改 `Result<(),SshError>`；**ssh-key 0.7.1 `PublicKey` PartialEq 派生含 comment**——known_hosts 解析只取 base64 注释必丢，测试密钥带注释会假报 KeyChanged（生产无此问题：服务器推送与记录均无注释）
+  - ⏳ 待办：① 真实服务器 test_connection 成功/失败路径实测（等用户提供测试服务器，阻塞项 B1）；② 前端指纹确认框 UI 接线（confirm/reject IPC 已就绪）；③ ConnectDialog「连接」按钮 → connect_session 全链路（P1.5 term_bridge 完成后联调）
+
 #### P2–P6
 
 ⬜ 全部未开始。步骤清单见 PLAN.md §5（P2 2.1–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

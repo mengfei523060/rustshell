@@ -4,8 +4,10 @@
 //! 错误类型用 String（tauri 2 要求 IpcResponse 错误可序列化，anyhow::Error 不行）；
 //! P1.8 会换成结构化错误码 + 中文文案表。
 
+use crate::ssh::manager::{ConnState, SessionManager, TestResult, TestTarget};
 use crate::store::{AuthType, Db, Group, Session, SessionInput};
 use serde::Deserialize;
+use std::collections::HashMap;
 use tauri::State;
 
 /// 错误格式化：`{:#}` 保留 anyhow 的上下文链（如 "创建数据目录失败：...: Operation not permitted"）。
@@ -106,4 +108,148 @@ pub async fn delete_group(db: State<'_, Db>, id: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn reorder_groups(db: State<'_, Db>, ids: Vec<String>) -> Result<(), String> {
     db.reorder_groups(&ids).await.map_err(err)
+}
+
+// ---- P1.4 连接核心（PLAN §2.5 / §3.2） ----
+
+/// `test_connection` 入参（§2.5）：已保存会话（sessionId）或未保存草稿。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestDraft {
+    /// 已保存会话 id；提供时 host/port/用户/认证方式从 DB 读取
+    pub session_id: Option<String>,
+    /// 草稿字段（session_id 缺省时必填）
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub user_name: Option<String>,
+    pub auth_type: Option<AuthType>,
+    pub key_path: Option<String>,
+    /// 一次性密码（连接向导「测试」按钮）：不落盘、不回显（PLAN §2.5「不回显」、§3.2）。
+    pub password: Option<String>,
+}
+
+/// 连接+认证探测（§2.5）：不回显密码；首连返回待确认指纹（hostKey.pending）。
+#[tauri::command]
+pub async fn test_connection(
+    db: State<'_, Db>,
+    mgr: State<'_, SessionManager>,
+    draft: TestDraft,
+) -> Result<TestResult, String> {
+    // 解析探测目标：已保存会话读 DB；未保存草稿用入参
+    let (host, port, user, auth_type, key_path) = if let Some(id) = draft.session_id.as_deref() {
+        let sess = db
+            .get_session(id)
+            .await
+            .map_err(err)?
+            .ok_or_else(|| format!("会话不存在：{id}"))?;
+        (
+            sess.host,
+            sess.port as u16,
+            sess.user_name,
+            sess.auth_type,
+            sess.key_path,
+        )
+    } else {
+        (
+            draft
+                .host
+                .clone()
+                .ok_or_else(|| "host 必填（或提供 sessionId）".to_string())?,
+            draft.port.unwrap_or(22),
+            draft
+                .user_name
+                .clone()
+                .ok_or_else(|| "userName 必填（或提供 sessionId）".to_string())?,
+            draft.auth_type.unwrap_or(AuthType::Password),
+            draft.key_path.clone(),
+        )
+    };
+    // 钥匙串查找 id：草稿用占位符（永远无钥匙串条目，密码必须随草稿传入）
+    let keyring_id = draft
+        .session_id
+        .clone()
+        .unwrap_or_else(|| "__draft__".to_string());
+    let auth = SessionManager::assemble_auth(
+        &keyring_id,
+        auth_type,
+        key_path.as_deref(),
+        draft.password.as_deref(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(mgr
+        .test(&TestTarget {
+            host,
+            port,
+            user,
+            auth,
+        })
+        .await)
+}
+
+/// 建立终端连接（已保存会话）；返回连接后状态。
+#[tauri::command]
+pub async fn connect_session(
+    db: State<'_, Db>,
+    mgr: State<'_, SessionManager>,
+    id: String,
+) -> Result<ConnState, String> {
+    let sess = db
+        .get_session(&id)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| format!("会话不存在：{id}"))?;
+    mgr.connect(&sess).await.map_err(|e| e.to_string())?;
+    Ok(mgr.state(&id))
+}
+
+/// 断开终端连接（幂等；用户关闭 → Closed，§2.1）
+#[tauri::command]
+pub async fn disconnect_session(mgr: State<'_, SessionManager>, id: String) -> Result<(), String> {
+    mgr.disconnect(&id).await;
+    Ok(())
+}
+
+/// 手动重连（指数退避自动重连 P1.6 接线）
+#[tauri::command]
+pub async fn reconnect_session(
+    db: State<'_, Db>,
+    mgr: State<'_, SessionManager>,
+    id: String,
+) -> Result<ConnState, String> {
+    let sess = db
+        .get_session(&id)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| format!("会话不存在：{id}"))?;
+    mgr.reconnect(&sess).await.map_err(|e| e.to_string())?;
+    Ok(mgr.state(&id))
+}
+
+/// 全部会话连接状态快照（前端轮询/渲染状态点）
+#[tauri::command]
+pub async fn conn_states(mgr: State<'_, SessionManager>) -> Result<HashMap<String, ConnState>, String> {
+    Ok(mgr.states_snapshot())
+}
+
+/// 用户确认服务器指纹 → 写入 known_hosts（PLAN §3.2）
+#[tauri::command]
+pub async fn confirm_host_key(
+    mgr: State<'_, SessionManager>,
+    host: String,
+    port: u16,
+) -> Result<(), String> {
+    mgr.confirm_host_key(&host, port)
+        .map_err(|e| e.to_string())
+}
+
+/// 用户拒绝服务器指纹 → 丢弃暂存公钥
+#[tauri::command]
+pub async fn reject_host_key(
+    mgr: State<'_, SessionManager>,
+    host: String,
+    port: u16,
+) -> Result<(), String> {
+    mgr.reject_host_key(&host, port);
+    Ok(())
 }
