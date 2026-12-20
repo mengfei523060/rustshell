@@ -126,6 +126,11 @@
   - ✅ `tsc --noEmit` + `npm run build` 通过（498 KB js / gzip 138 KB，xterm+monaco+echarts 全量打包——P5 做 Monaco 懒加载）
   - ⏳ 待办：tauri dev 运行时验证（窗口/标签/终端渲染）；真实 SSH 会话端到端（阻塞 B1 等测试服务器）
 
+- ✅ **1.7 多标签（保活不重连）**（12:51–12:52，代码完成；端到端验证待 B1）
+  - `sources/web/src/App.tsx`：工作区改为**全标签挂载**——所有已打开终端的 TerminalView 保持挂载（xterm 实例/scrollback/SSH 连接不丢），非激活面板 `.term-pane` display:none 隐藏；重新激活时 ResizeObserver → fit → term_resize（PTY window-change）自动补尺寸；关标签才卸载（term_close 断开）。原实现只渲染激活标签，切标签即销毁 xterm 实例（scrollback 丢失）
+  - `sources/web/src/styles.css`：`.term-pane`/`.term-pane.active`（flex 列布局，与 .workspace-term 联动）
+  - ✅ `tsc --noEmit` + `vite build` 通过；⏳ 多标签切换保活的目视验证 + 真实 SSH 端到端待 B1
+
 - ✅ **1.8 错误体验（错误码 → 中文文案表）**（12:45–12:50）
   - 契约：后端 `SshError::frontend_message()` 产出 `[机器码] 中文消息`（如 `[AUTH] 认证失败，服务器允许的方法：…`）；前端 `parseError()` 解析前缀分类，无前缀按键词兜底
   - `src-tauri/src/ssh/client.rs`：`SshError` 新增 `Auth(String)` 变体（原三处认证失败 Other → Auth：私钥加载失败/服务器拒绝全部方法/KI 失败）；新增 `ErrorKind{Transport,Auth,HostKeyUnknown,HostKeyPending,HostKeyChanged,Other}` + `kind()`/`code()`（CONNECT/AUTH/HOSTKEY_UNKNOWN/HOSTKEY_PENDING/HOSTKEY_CHANGED/OTHER，机器码稳定、文案可改）/`zh_title()`（#[allow(dead_code)]：单测文案同步锚点）/`frontend_message()`

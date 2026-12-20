@@ -59,9 +59,19 @@ export default function App() {
             </span>
           ))}
         </nav>
-        <section className={`workspace${active ? " workspace-term" : ""}`}>
-          {active ? (
-            <TerminalView key={active.sessionId} sessionId={active.sessionId} />
+        <section className={`workspace${tabs.length > 0 ? " workspace-term" : ""}`}>
+          {tabs.length > 0 ? (
+            // P1.7 多标签保活：所有已打开终端保持挂载（xterm 实例/scrollback/连接不丢），
+            // 非激活面板 display:none 隐藏；重新激活时 ResizeObserver → fit → PTY window-change。
+            // 关标签才卸载（term_close 断开）。
+            tabs.map((t) => (
+              <div
+                key={t.sessionId}
+                className={`term-pane${t.sessionId === activeId ? " active" : ""}`}
+              >
+                <TerminalView sessionId={t.sessionId} />
+              </div>
+            ))
           ) : (
             <>
               <h1>RustShell</h1>

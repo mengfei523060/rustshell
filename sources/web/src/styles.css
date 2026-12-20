@@ -626,3 +626,15 @@ body {
 .terminal-error.security {
   border-color: var(--err);
 }
+
+/* ---- P1.7 多标签保活：全挂载 + 隐藏非激活面板 ---- */
+.term-pane {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.term-pane.active {
+  display: flex;
+}
