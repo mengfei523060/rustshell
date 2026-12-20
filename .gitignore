@@ -7,3 +7,6 @@ sources/web/dist/
 .DS_Store
 # 运行时数据（SQLite 等，RUSTSHELL_DATA_DIR）
 .data/
+
+# 分发产物
+*.dmg
