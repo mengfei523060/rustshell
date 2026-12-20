@@ -185,4 +185,10 @@
   - `App.tsx`：激活标签 cwd 变化 useEffect → `useFiles.getState().followCwd(activeId, activeCwd)`（仅跟随激活标签，后台标签不劫持面板）
   - `FileBrowser.tsx`：工具栏「跟随」切换按钮（`.tool-btn.active` 高亮；「刷新」title 更新为强制失效语义）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时「手工发 OSC 7 序列验证跳转」（§5 2.5 验收）待 B1：连上服务器后终端执行 `printf '\033]7;file://localhost/tmp\007'` 即触发跳转（无需 P2.6 集成）
-- ⬜ 2.6–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.6–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **2.6 目录跟随集成（shell 钩子）**（13:18–13:20，代码完成；运行时验收待 B1）
+  - 后端：`src-tauri/src/integration.rs`（新增）——`ShellKind`（探测优先级 zsh→bash→fish，默认 bash；`rc_path` 归一 "/" 情形）；幂等标记块 `# >>> rustshell >>>` … `# <<< rustshell <<<`（`apply_block` 有标记整块替换/无则追加，块尾确保换行；`remove_block` 删块并收敛多余空行）；三 shell 钩子：bash=`PROMPT_COMMAND` 去重追加、zsh=`autoload -Uz add-zsh-hook` + `precmd`、fish=`--on-variable PWD` 触发器（独立 `conf.d/rustshell.fish`）；OSC 7 载荷 `printf '\033]7;file://%s%s\033\\' "$(hostname …)" "$PWD"`；async：install（fish 整文件覆盖+ensure_parent；bash/zsh 读-改-写）/uninstall（fish 删文件；bash/zsh 删块）/status（探测+标记检查）；8 单测（块追加/幂等替换/移除往返/rc 路径/三钩子/探测解析）
+  - `src-tauri/src/ipc/integration.rs`（新增）：`integration_install/uninstall/status` 三命令（shell 参数 None/""/"auto"→探测；`[OTHER]` 未知 shell 报错）；`ipc/mod.rs`/`lib.rs` 注册；`ops::require_sftp` 改 pub(crate) 复用
+  - 前端：`client.ts` `IntegrationInfo` + 三 API；`components/files/IntegrationDialog.tsx`（新增模态：安装状态行/shell 选择/安装·卸载·关闭/Esc+遮罩关闭）；`FileBrowser.tsx` 工具栏「集成」按钮；styles.css P2.6 段
+  - 验证：`cargo check --all-targets` 零警告；`cargo test` **54/54**（+8 集成单测，修 E0382 元组 move 顺序/块尾换行/rc_path 双斜杠/标记计数 3 处）；`tsc --noEmit` + `vite build` 通过
+  - 偏差记录：PLAN §2.5 只列 `install_integration`，`uninstall`/`status` 为实用扩展；集成入口放文件面板工具栏（设置页统一入口后续阶段补）；⏳ 运行时验收（远端 `cd` → 文件面板跳转，§5 2.6）待 B1
+- ⬜ 2.7–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.7–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
