@@ -233,7 +233,7 @@ export interface TransferTask {
   dst: string;
   totalBytes: number;
   doneBytes: number;
-  status: "Queued" | "Running" | "Done" | "Failed" | "Cancelled";
+  status: "Queued" | "Running" | "Paused" | "Done" | "Failed" | "Cancelled";
   error: string | null;
 }
 
@@ -266,6 +266,11 @@ export const transferCancel = (taskId: string) =>
   invoke<void>("transfer_cancel", { taskId });
 export const transferRetry = (taskId: string) =>
   invoke<string[]>("transfer_retry", { taskId });
+/** P5.4 暂停/恢复（chunk 边界生效；返回更新后的任务快照） */
+export const transferPause = (taskId: string) =>
+  invoke<TransferTask>("transfer_pause", { taskId });
+export const transferResume = (taskId: string) =>
+  invoke<TransferTask>("transfer_resume", { taskId });
 
 /** 打包下载入队（远端目录 tar.gz 流式打包到本地目录）→ 任务 id 列表。 */
 export const packDownload = (

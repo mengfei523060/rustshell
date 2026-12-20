@@ -1,17 +1,45 @@
-// 传输面板（P2.3，PLAN §2.5）：任务列表 + 进度/速度 + 取消/重试。
+// 传输面板（P2.3，PLAN §2.5；P5.4 暂停/恢复 + 失败筛选）：任务列表 +
+// 进度/速度 + 取消/重试/暂停/恢复。
 // 模态框（复用 .modal-mask/.modal 样式）；数据源 = transfers store 镜像，
 // 进度由 App 级事件订阅（rustshell://transfer）增量驱动。
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { TransferTask } from "../../ipc/client";
 import { formatSpeed, useTransfers } from "../../stores/transfers";
 
 const STATUS_TEXT: Record<TransferTask["status"], string> = {
   Queued: "排队中",
   Running: "传输中",
+  Paused: "已暂停",
   Done: "完成",
   Failed: "失败",
   Cancelled: "已取消",
 };
+
+/** P5.4 列表筛选：全部 / 进行中（排队+传输+暂停）/ 已结束（失败+取消+完成）。 */
+type Filter = "all" | "active" | "ended";
+const FILTER_TEXT: Record<Filter, string> = {
+  all: "全部",
+  active: "进行中",
+  ended: "已结束",
+};
+function inFilter(t: TransferTask, f: Filter): boolean {
+  switch (f) {
+    case "active":
+      return (
+        t.status === "Queued" ||
+        t.status === "Running" ||
+        t.status === "Paused"
+      );
+    case "ended":
+      return (
+        t.status === "Done" ||
+        t.status === "Failed" ||
+        t.status === "Cancelled"
+      );
+    default:
+      return true;
+  }
+}
 
 /** 任务类型徽标：方向箭头 + 标题（P5.2 打包传输用 📦 前缀区分）。 */
 function kindBadge(kind: TransferTask["kind"]): { icon: string; title: string } {
@@ -41,8 +69,11 @@ export default function TransferPanel() {
   const error = useTransfers((s) => s.error);
   const cancel = useTransfers((s) => s.cancel);
   const retry = useTransfers((s) => s.retry);
+  const pause = useTransfers((s) => s.pause);
+  const resume = useTransfers((s) => s.resume);
   const refresh = useTransfers((s) => s.refresh);
   const clearFinished = useTransfers((s) => s.clearFinished);
+  const [filter, setFilter] = useState<Filter>("all");
 
   // 打开时全量刷新（镜像可能落后：如面板关闭期间任务完成）
   useEffect(() => {
@@ -61,9 +92,8 @@ export default function TransferPanel() {
 
   if (!open) return null;
 
-  const running = tasks.filter(
-    (t) => t.status === "Queued" || t.status === "Running",
-  ).length;
+  const activeCount = tasks.filter((t) => inFilter(t, "active")).length;
+  const visible = tasks.filter((t) => inFilter(t, filter));
 
   return (
     <div className="modal-mask" onClick={() => setOpen(false)}>
@@ -72,15 +102,29 @@ export default function TransferPanel() {
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-title">
-          传输队列{running > 0 && `（${running} 个进行中）`}
+          传输队列{activeCount > 0 && `（${activeCount} 个进行中）`}
         </div>
-        {tasks.length === 0 && (
-          <p className="transfer-empty">暂无传输任务</p>
+        <div className="transfer-filters">
+          {(Object.keys(FILTER_TEXT) as Filter[]).map((f) => (
+            <button
+              key={f}
+              className={`tool-btn filter-chip ${filter === f ? "on" : ""}`}
+              onClick={() => setFilter(f)}
+            >
+              {FILTER_TEXT[f]}
+            </button>
+          ))}
+        </div>
+        {visible.length === 0 && (
+          <p className="transfer-empty">
+            {tasks.length === 0 ? "暂无传输任务" : "该筛选下暂无任务"}
+          </p>
         )}
         <div className="transfer-list">
-          {tasks.map((t) => {
+          {visible.map((t) => {
             const pct = percent(t);
             const active = t.status === "Queued" || t.status === "Running";
+            const paused = t.status === "Paused";
             const badge = kindBadge(t.kind);
             return (
               <div key={t.id} className="transfer-row">
@@ -119,6 +163,24 @@ export default function TransferPanel() {
                 </div>
                 <div className="transfer-ops">
                   {active && (
+                    <button
+                      className="tool-btn"
+                      title="暂停（chunk 边界生效，进度保留）"
+                      onClick={() => void pause(t.id)}
+                    >
+                      暂停
+                    </button>
+                  )}
+                  {paused && (
+                    <button
+                      className="tool-btn"
+                      title="从断点继续传输"
+                      onClick={() => void resume(t.id)}
+                    >
+                      恢复
+                    </button>
+                  )}
+                  {(active || paused) && (
                     <button
                       className="tool-btn"
                       title="取消（chunk 边界生效）"

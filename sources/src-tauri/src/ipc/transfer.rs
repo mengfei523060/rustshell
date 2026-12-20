@@ -1,5 +1,6 @@
 //! IPC 命令：传输队列（P2.3，PLAN §2.5）：sftp_download / sftp_upload /
-//! transfer_list / transfer_cancel / transfer_retry。
+//! transfer_list / transfer_cancel / transfer_retry / transfer_pause /
+//! transfer_resume（P5.4）。
 //!
 //! 数据连接自动建立/复用（与 sftp_open 同一路径 open_sftp）；进度走
 //! `rustshell://transfer` 事件（Channel → 事件的偏差说明见 sftp/transfer.rs
@@ -104,6 +105,24 @@ pub async fn transfer_cancel(
     } else {
         Err("[OTHER] 任务不存在或已结束".into())
     }
+}
+
+/// P5.4 暂停任务（worker 在下一个 chunk 边界停住，进度保留）。
+#[tauri::command]
+pub async fn transfer_pause(
+    tm: State<'_, Arc<TransferManager>>,
+    task_id: String,
+) -> Result<transfer::TransferTask, String> {
+    tm.pause(&task_id).await
+}
+
+/// P5.4 恢复暂停的任务。
+#[tauri::command]
+pub async fn transfer_resume(
+    tm: State<'_, Arc<TransferManager>>,
+    task_id: String,
+) -> Result<transfer::TransferTask, String> {
+    tm.resume(&task_id).await
 }
 
 /// 重试失败/已取消任务：以原参数重新入队（新任务 id；旧记录保留）。

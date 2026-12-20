@@ -8,6 +8,7 @@
   --border: #313244;
   --ok: #a6e3a1;
   --err: #f38ba8;
+  --warn: #f9e2af;
 }
 
 * {
@@ -1015,6 +1016,29 @@ body {
 
 .tstatus-done {
   color: var(--ok);
+}
+
+/* P5.4 暂停态（琥珀色）+ 列表筛选 chips */
+
+.transfer-progress .fill-paused {
+  background: var(--warn);
+}
+
+.tstatus-paused {
+  color: var(--warn);
+}
+
+.transfer-filters {
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.filter-chip.on {
+  background: var(--accent);
+  color: var(--bg);
+  border-color: var(--accent);
 }
 
 .transfer-err {

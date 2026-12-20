@@ -54,6 +54,8 @@ pub enum TransferKind {
 pub enum TransferStatus {
     Queued,
     Running,
+    /// P5.4：用户暂停（worker 在 chunk 边界挂起；resume 后继续）。
+    Paused,
     Done,
     Failed,
     Cancelled,
@@ -104,12 +106,27 @@ pub struct ProgressEvent {
     pub error: Option<String>,
 }
 
+/// P5.4 暂停控制：paused 标记（worker chunk 边界轮询；150ms 间隔，
+/// 暂停期间无 IO/无唤醒风暴）。resume 清标记后 worker 自行恢复。
+#[derive(Debug, Default)]
+pub(crate) struct PauseCtl {
+    paused: AtomicBool,
+}
+
+impl PauseCtl {
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+}
+
 /// 传输队列管理器（tauri managed state，`Arc<TransferManager>` 共享给 worker）。
 #[derive(Debug)]
 pub struct TransferManager {
     tasks: Mutex<HashMap<String, TransferTask>>,
     /// 取消标记（任务终态后移除）。
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// P5.4 暂停控制（任务终态后移除，与 cancels 同生命周期）。
+    pauses: Mutex<HashMap<String, Arc<PauseCtl>>>,
     /// 并发许可（默认 3）。
     sem: Semaphore,
     seq: AtomicU64,
@@ -120,6 +137,7 @@ impl TransferManager {
         Self {
             tasks: Mutex::new(HashMap::new()),
             cancels: Mutex::new(HashMap::new()),
+            pauses: Mutex::new(HashMap::new()),
             sem: Semaphore::new(MAX_CONCURRENT),
             seq: AtomicU64::new(0),
         }
@@ -150,6 +168,58 @@ impl TransferManager {
         }
     }
 
+    /// P5.4 暂停：Queued/Running → Paused（worker 在 chunk 边界挂起）。
+    /// 返回更新后的任务快照；任务不存在或状态不允许 → Err。
+    pub async fn pause(&self, id: &str) -> Result<TransferTask, String> {
+        let mut map = self.tasks.lock().await;
+        let t = map
+            .get_mut(id)
+            .ok_or_else(|| "[OTHER] 任务不存在".to_string())?;
+        match t.status {
+            TransferStatus::Queued | TransferStatus::Running => {
+                t.status = TransferStatus::Paused;
+                Ok(t.clone())
+            }
+            other => Err(format!("[OTHER] 当前状态（{other:?}）不可暂停")),
+        }
+    }
+
+    /// P5.4 恢复：Paused → Running（worker 轮询到标记清除后继续传输）。
+    pub async fn resume(&self, id: &str) -> Result<TransferTask, String> {
+        let mut map = self.tasks.lock().await;
+        let t = map
+            .get_mut(id)
+            .ok_or_else(|| "[OTHER] 任务不存在".to_string())?;
+        match t.status {
+            TransferStatus::Paused => {
+                t.status = TransferStatus::Running;
+                if let Some(ctl) = self.pauses.lock().await.get(id) {
+                    ctl.paused.store(false, Ordering::SeqCst);
+                }
+                Ok(t.clone())
+            }
+            other => Err(format!("[OTHER] 当前状态（{other:?}）不可恢复")),
+        }
+    }
+
+    /// P5.4 worker 守护：若暂停标记已置但任务状态被 set_running 覆盖回
+    /// Running（排队中暂停的竞态窗口），改回 Paused，保证 UI 一致。
+    async fn ensure_paused(&self, id: &str) {
+        let mut map = self.tasks.lock().await;
+        if let Some(t) = map.get_mut(id) {
+            if t.status == TransferStatus::Running {
+                t.status = TransferStatus::Paused;
+            }
+        }
+    }
+
+    /// 取任务暂停控制（worker/pack 跨模块使用；任务不存在 → 共享哑元）。
+    /// pub(crate)：sftp::pack 打包 worker 复用。
+    pub(crate) async fn pause_flag(&self, id: &str) -> Arc<PauseCtl> {
+        // 默认 PauseCtl（paused=false）：任务不存在时 worker 不会挂起。
+        self.pauses.lock().await.get(id).cloned().unwrap_or_default()
+    }
+
     /// 登记新任务（Queued）并返回带 seq 的副本；同时注册取消标记。
     /// pub(crate)：P5.2 打包传输 worker（sftp::pack）跨模块复用同一队列。
     pub(crate) async fn register(&self, session_id: String, kind: TransferKind, src: String, dst: String, total: u64) -> TransferTask {
@@ -175,14 +245,29 @@ impl TransferManager {
             .lock()
             .await
             .insert(task.id.clone(), Arc::new(AtomicBool::new(false)));
+        self.pauses
+            .lock()
+            .await
+            .insert(task.id.clone(), Arc::new(PauseCtl::default()));
         task
     }
 
     /// 任务进入 Running（worker 获得并发许可后）。
+    /// P5.4：若排队期间已被暂停（暂停标记已置），保持 Paused 不覆盖——
+    /// 消除 pause() 与 set_running() 的竞态窗口，worker 侧无需再纠正。
     pub(crate) async fn set_running(&self, id: &str) {
         let mut map = self.tasks.lock().await;
         if let Some(t) = map.get_mut(id) {
-            t.status = TransferStatus::Running;
+            let paused = self
+                .pauses
+                .lock()
+                .await
+                .get(id)
+                .map(|c| c.is_paused())
+                .unwrap_or(false);
+            if !(paused && t.status == TransferStatus::Paused) {
+                t.status = TransferStatus::Running;
+            }
         }
     }
 
@@ -210,17 +295,33 @@ impl TransferManager {
         }
     }
 
-    /// 终态写入 + 事件发射 + 清理取消标记。
+    /// 终态写入 + 事件发射 + 清理取消/暂停标记。
+    /// P5.4：Done/Failed 追加系统通知（tauri-plugin-notification，尽力而为——
+    /// 权限未授予/dev 构建不弹窗时静默忽略）。
     pub(crate) async fn finish(&self, app: &AppHandle, id: &str, status: TransferStatus, error: Option<String>) {
-        let (done, total, task_id) = {
+        let (done, total, task_id, notify_body) = {
             let mut map = self.tasks.lock().await;
             let t = map.get_mut(id);
             match t {
                 None => return,
                 Some(t) => {
+                    // 系统通知正文：上传取本地源文件名，下载/打包取本地目标文件名
+                    let local = if matches!(t.kind, TransferKind::Upload | TransferKind::PackUpload) {
+                        t.src.rsplit('/').next().unwrap_or(&t.src)
+                    } else {
+                        t.dst.rsplit('/').next().unwrap_or(&t.dst)
+                    };
+                    let body = match status {
+                        TransferStatus::Done => Some(format!("{local} 传输完成")),
+                        TransferStatus::Failed => Some(format!(
+                            "{local} 传输失败：{}",
+                            error.as_deref().unwrap_or("未知错误")
+                        )),
+                        _ => None,
+                    };
                     t.status = status;
                     t.error = error.clone();
-                    (t.done_bytes, t.total_bytes, t.id.clone())
+                    (t.done_bytes, t.total_bytes, t.id.clone(), body)
                 }
             }
         };
@@ -233,6 +334,7 @@ impl TransferManager {
             }
         }
         self.cancels.lock().await.remove(id);
+        self.pauses.lock().await.remove(id);
         let kind = match status {
             TransferStatus::Done => ProgKind::Done,
             TransferStatus::Failed => ProgKind::Failed,
@@ -250,6 +352,17 @@ impl TransferManager {
                 error,
             },
         );
+        // P5.4 系统通知（仅 Done/Failed；Cancelled 是用户主动操作不通知）
+        if let Some(body) = notify_body {
+            let title = if status == TransferStatus::Done { "传输完成" } else { "传输失败" };
+            use tauri_plugin_notification::NotificationExt;
+            let _ = app
+                .notification()
+                .builder()
+                .title(format!("rustshell · {title}"))
+                .body(body)
+                .show();
+        }
     }
 
     /// 并发许可信号量（P5.2 打包 worker 跨模块使用）。
@@ -288,6 +401,21 @@ pub(crate) fn speed_of(done: u64, start: Instant) -> u64 {
 enum Outcome {
     Done,
     Cancelled,
+}
+
+/// P5.4 暂停守护：暂停标记置位时在 chunk 边界等待（150ms 轮询，
+/// 暂停期间无 IO/无唤醒风暴）；取消标记出现立即退出。
+/// 若状态被 set_running 覆盖回 Running（排队中暂停的竞态窗口），
+/// 改回 Paused 保证 UI 一致（ensure_paused；set_running 已尊重暂停标记，
+/// 此处为双保险）。pub(crate)：sftp::pack 打包 worker 复用。
+pub(crate) async fn wait_if_paused(tm: &TransferManager, ctl: &PauseCtl, cancel: &AtomicBool, id: &str) {
+    if !ctl.is_paused() {
+        return;
+    }
+    tm.ensure_paused(id).await;
+    while ctl.is_paused() && !cancel.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -510,6 +638,7 @@ async fn run_download(
         return;
     }
     tm.set_running(&task.id).await;
+    let pause_ctl = tm.pause_flag(&task.id).await;
     let start = Instant::now();
     let mut last_emit = Instant::now();
     let mut done = 0u64;
@@ -529,7 +658,7 @@ async fn run_download(
         let mut offset = 0u64;
         let mut rf = sftp.open(task.src.as_str()).await.map_err(sftp_err)?;
         let remote_size = rf.metadata().await.map_err(sftp_err)?.len();
-        let mut lf = match tokio::fs::File::open(&part_path).await {
+        let lf = match tokio::fs::File::open(&part_path).await {
             Ok(mut f) => {
                 let len = f.metadata().await.map_err(|e| SshError::Other(format!("本地临时文件读取失败：{e}")))?.len();
                 if len == remote_size && len > 0 {
@@ -560,6 +689,7 @@ async fn run_download(
             tm.set_done(&task.id, done).await;
         }
         loop {
+            wait_if_paused(&tm, &pause_ctl, &cancel, &task.id).await;
             if cancel.load(Ordering::SeqCst) {
                 lf.flush().await.ok();
                 return Ok(Outcome::Cancelled);
@@ -613,6 +743,7 @@ async fn run_upload(
         return;
     }
     tm.set_running(&task.id).await;
+    let pause_ctl = tm.pause_flag(&task.id).await;
     let start = Instant::now();
     let mut last_emit = Instant::now();
     let mut done = 0u64;
@@ -628,6 +759,7 @@ async fn run_upload(
         let mut buf = vec![0u8; CHUNK];
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         loop {
+            wait_if_paused(&tm, &pause_ctl, &cancel, &task.id).await;
             if cancel.load(Ordering::SeqCst) {
                 wf.flush().await.ok();
                 return Ok(Outcome::Cancelled);

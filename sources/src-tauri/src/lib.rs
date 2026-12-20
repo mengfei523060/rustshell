@@ -38,6 +38,7 @@ fn app_info() -> AppInfo {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // P0 步骤 0.3：日志写应用日志目录（macOS: ~/Library/Logs/<id>/）
             // tauri 2.x 的 app_log_dir() 返回 Result；目录创建也可能失败（如沙箱限制）——
@@ -165,6 +166,8 @@ pub fn run() {
             ipc::transfer::transfer_list,
             ipc::transfer::transfer_cancel,
             ipc::transfer::transfer_retry,
+            ipc::transfer::transfer_pause,
+            ipc::transfer::transfer_resume,
             // P5.2 打包传输（PLAN §3.6：tar.gz 单流，千文件目录提速）
             ipc::pack::pack_download,
             ipc::pack::pack_upload,

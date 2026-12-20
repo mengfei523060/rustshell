@@ -40,7 +40,8 @@ use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::mpsc;
 
 use super::transfer::{
-    emit_progress, speed_of, TransferKind, TransferManager, TransferStatus, TransferTask,
+    emit_progress, speed_of, wait_if_paused, PauseCtl, TransferKind, TransferManager,
+    TransferStatus, TransferTask,
 };
 use crate::ssh::client::{SshError, SshHandler};
 
@@ -540,6 +541,8 @@ async fn download_stream(
     if paths.is_empty() {
         return Err(PackError::Ssh("路径列表为空".into()));
     }
+    // P5.4 暂停控制（消息边界生效；远端 tar 因管道背压自然停顿）
+    let pause_ctl = tm.pause_flag(&task.id).await;
     let cmd = pack_download_cmd(&paths);
     let dest = PathBuf::from(&task.dst);
 
@@ -567,8 +570,9 @@ async fn download_stream(
     let mut stderr = String::new();
     let mut stream_err: Option<PackError> = None;
 
-    // 消息循环（取消在消息间隙检查；宽限超时防远端静默时取消无响应）
+    // 消息循环（取消/暂停在消息间隙检查；宽限超时防远端静默时无响应）
     loop {
+        wait_if_paused(tm, &pause_ctl, cancel, &task.id).await;
         let msg = match tokio::time::timeout(WAIT_GRACE, channel.wait()).await {
             Ok(m) => m,
             Err(_) => {
@@ -657,7 +661,8 @@ async fn run_pack_upload(
         return;
     }
     tm.set_running(&task.id).await;
-    let outcome = upload_stream(&app, &tm, &task, &cancel, &handle).await;
+    let pause_ctl = tm.pause_flag(&task.id).await;
+    let outcome = upload_stream(&app, &tm, &task, &cancel, &handle, &pause_ctl).await;
     match outcome {
         Ok(()) => tm.finish(&app, &task.id, TransferStatus::Done, None).await,
         Err(PackError::Cancelled) => {
@@ -671,12 +676,16 @@ async fn run_pack_upload(
 }
 
 /// 上传流主体：打包线程（阻塞）→ mpsc → PipeRead → channel.data() → 等退出码。
+/// P5.4 暂停：打包线程在进度回调处轮询暂停标记（阻塞线程 sleep 可接受——
+/// 仅暂停期间、专属 blocking 线程；PipeRead 因无数据自然停流，远端 tar
+/// 阻塞在 stdin，恢复后继续）。
 async fn upload_stream(
     app: &AppHandle,
     tm: &TransferManager,
     task: &TransferTask,
     cancel: &Arc<AtomicBool>,
     handle: &Arc<RusshHandle<SshHandler>>,
+    pause: &Arc<PauseCtl>,
 ) -> Result<(), PackError> {
     let src = PathBuf::from(&task.src);
     let cmd = pack_upload_cmd(&task.dst);
@@ -695,12 +704,17 @@ async fn upload_stream(
     let app_b = app.clone();
     let task_id = task.id.clone();
     let cancel_b = cancel.clone();
+    let pause_b = Arc::clone(pause);
     let total = task.total_bytes;
     let start = Instant::now();
     let builder = tokio::task::spawn_blocking(move || {
         let mut last = Instant::now();
         let mut done_local = 0u64;
         let res = build_tar_gz(&src, SendWrite::new(tx), &cancel_b, |n| {
+            // P5.4 暂停：chunk 边界轮询（150ms），取消优先退出
+            while pause_b.is_paused() && !cancel_b.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(150));
+            }
             done_local += n;
             if last.elapsed() >= EMIT {
                 emit_progress(&app_b, &task_id, done_local, total, speed_of(done_local, start));

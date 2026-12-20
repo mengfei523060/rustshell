@@ -22,6 +22,10 @@ interface TransfersState {
   applyEvent: (ev: ProgressEvent) => void;
   cancel: (taskId: string) => Promise<void>;
   retry: (taskId: string) => Promise<void>;
+  /** P5.4 暂停任务（chunk 边界生效；进度保留，返回快照增量更新镜像） */
+  pause: (taskId: string) => Promise<void>;
+  /** P5.4 恢复暂停的任务 */
+  resume: (taskId: string) => Promise<void>;
   /** 下载入队（目录递归展开由后端完成）；成功即展开面板 */
   download: (sessionId: string, remote: string, localDir: string) => Promise<void>;
   /** 上传入队（localPaths 中目录递归展开由后端完成） */
@@ -91,6 +95,25 @@ export const useTransfers = create<TransfersState>((set, get) => ({
     }
   },
 
+  pause: async (taskId) => {
+    try {
+      const task = await api.transferPause(taskId);
+      // 暂停不发事件：用后端返回的快照直接更新镜像
+      set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId ? task : t)) }));
+    } catch (e) {
+      set({ error: parseError(String(e)).detail });
+    }
+  },
+
+  resume: async (taskId) => {
+    try {
+      const task = await api.transferResume(taskId);
+      set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId ? task : t)) }));
+    } catch (e) {
+      set({ error: parseError(String(e)).detail });
+    }
+  },
+
   download: async (sessionId, remote, localDir) => {
     try {
       await api.sftpDownload(sessionId, remote, localDir);
@@ -114,7 +137,10 @@ export const useTransfers = create<TransfersState>((set, get) => ({
   clearFinished: () =>
     set((s) => ({
       tasks: s.tasks.filter(
-        (t) => t.status === "Queued" || t.status === "Running",
+        (t) =>
+          t.status === "Queued" ||
+          t.status === "Running" ||
+          t.status === "Paused", // P5.4：暂停中任务非终态，保留
       ),
     })),
 }));
