@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { open as dialogOpen } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { connStateText, type FileEntry } from "../../ipc/client";
+import * as api from "../../ipc/client";
 import {
   sortEntries,
   useFiles,
@@ -200,6 +201,28 @@ export default function FileBrowser() {
     }
   };
 
+  /** 右键打包下载（目录条目）：选本地目录 → 远端 tar.gz 流式打包入队（P5.2）。 */
+  const pickPackDownload = async (entry: FileEntry) => {
+    if (!sessionId || !entry.isDir) return;
+    try {
+      const dir = await dialogOpen({ directory: true });
+      if (typeof dir === "string" && dir) void api.packDownload(sessionId, entry.path, dir);
+    } catch {
+      /* 用户取消 */
+    }
+  };
+
+  /** 右键打包上传（目录条目）：选本地目录 → 打包解压到该远端目录（P5.2）。 */
+  const pickPackUpload = async (entry: FileEntry) => {
+    if (!sessionId || !entry.isDir) return;
+    try {
+      const dir = await dialogOpen({ directory: true });
+      if (typeof dir === "string" && dir) void api.packUpload(sessionId, dir, entry.path);
+    } catch {
+      /* 用户取消 */
+    }
+  };
+
   return (
     <div className={`file-pane${dragging ? " drag-over" : ""}`}>
       {dragging && (
@@ -383,6 +406,26 @@ export default function FileBrowser() {
           >
             下载
           </div>
+          {ctx.entry.isDir && (
+            <div
+              onClick={() => {
+                void pickPackDownload(ctx.entry);
+                setCtx(null);
+              }}
+            >
+              📦 打包下载
+            </div>
+          )}
+          {ctx.entry.isDir && (
+            <div
+              onClick={() => {
+                void pickPackUpload(ctx.entry);
+                setCtx(null);
+              }}
+            >
+              📦 打包上传到此处
+            </div>
+          )}
           <div
             onClick={() => {
               setRenaming(ctx.entry.path);

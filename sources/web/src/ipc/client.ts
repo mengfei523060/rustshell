@@ -226,7 +226,7 @@ export interface TransferTask {
   id: string;
   seq: number;
   sessionId: string;
-  kind: "Upload" | "Download";
+  kind: "Upload" | "Download" | "PackUpload" | "PackDownload";
   /** 上传 = 本地路径；下载 = 远端路径 */
   src: string;
   /** 上传 = 远端目标全路径；下载 = 本地目标全路径 */
@@ -266,6 +266,20 @@ export const transferCancel = (taskId: string) =>
   invoke<void>("transfer_cancel", { taskId });
 export const transferRetry = (taskId: string) =>
   invoke<string[]>("transfer_retry", { taskId });
+
+/** 打包下载入队（远端目录 tar.gz 流式打包到本地目录）→ 任务 id 列表。 */
+export const packDownload = (
+  sessionId: string,
+  remoteDir: string,
+  localDir: string,
+) => invoke<string[]>("pack_download", { sessionId, remoteDir, localDir });
+
+/** 打包上传入队（本地目录打包 tar.gz 解压到远端目录）→ 任务 id 列表。 */
+export const packUpload = (
+  sessionId: string,
+  localDir: string,
+  remoteDir: string,
+) => invoke<string[]>("pack_upload", { sessionId, localDir, remoteDir });
 
 // ---- P2.6 目录跟随集成钩子（PLAN §2.5 install_integration + 卸载/状态扩展）----
 

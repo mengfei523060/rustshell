@@ -13,6 +13,20 @@ const STATUS_TEXT: Record<TransferTask["status"], string> = {
   Cancelled: "已取消",
 };
 
+/** 任务类型徽标：方向箭头 + 标题（P5.2 打包传输用 📦 前缀区分）。 */
+function kindBadge(kind: TransferTask["kind"]): { icon: string; title: string } {
+  switch (kind) {
+    case "Upload":
+      return { icon: "↑", title: "上传" };
+    case "Download":
+      return { icon: "↓", title: "下载" };
+    case "PackUpload":
+      return { icon: "📦↑", title: "打包上传" };
+    case "PackDownload":
+      return { icon: "📦↓", title: "打包下载" };
+  }
+}
+
 /** 进度条百分比（total=0 时按 0 处理，避免除零）。 */
 export function percent(t: TransferTask): number {
   if (t.totalBytes <= 0) return t.status === "Done" ? 100 : 0;
@@ -67,17 +81,20 @@ export default function TransferPanel() {
           {tasks.map((t) => {
             const pct = percent(t);
             const active = t.status === "Queued" || t.status === "Running";
+            const badge = kindBadge(t.kind);
             return (
               <div key={t.id} className="transfer-row">
                 <span
-                  className={`transfer-dir ${t.kind === "Upload" ? "up" : "down"}`}
-                  title={t.kind === "Upload" ? "上传" : "下载"}
+                  className={`transfer-dir ${
+                    t.kind === "Upload" || t.kind === "PackUpload" ? "up" : "down"
+                  }`}
+                  title={badge.title}
                 >
-                  {t.kind === "Upload" ? "↑" : "↓"}
+                  {badge.icon}
                 </span>
                 <div className="transfer-main">
-                  <div className="transfer-name" title={t.kind === "Upload" ? t.src : t.dst}>
-                    {t.kind === "Upload" ? t.src : t.dst}
+                  <div className="transfer-name" title={t.kind === "Upload" || t.kind === "PackUpload" ? t.src : t.dst}>
+                    {t.kind === "Upload" || t.kind === "PackUpload" ? t.src : t.dst}
                   </div>
                   <div className="transfer-progress">
                     <div className="bar">
