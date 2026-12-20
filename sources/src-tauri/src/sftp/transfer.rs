@@ -30,8 +30,10 @@ use crate::ssh::client::SshError;
 
 /// 并发上限（PLAN §5 2.3「并发队列（默认 3）」；P6 设置项可调）。
 pub const MAX_CONCURRENT: usize = 3;
-/// 读写 chunk 大小（32 KiB：SFTP 窗口友好，取消粒度细）。
-const CHUNK: usize = 32 * 1024;
+/// 读写 chunk 大小（256 KiB。P2.8 基准（192.168.10.196，1GB 单通道）：32KiB=65.9 MB/s、
+/// 256KiB=114.0 MB/s、系统 scp 基线=98.3 MB/s——256KiB 反超 scp；取消粒度仍由
+/// EMIT_INTERVAL(100ms) 与 cancel 标志轮询保证，内存代价 256KB×并发上限可忽略）。
+const CHUNK: usize = 256 * 1024;
 /// 进度事件节流间隔（每任务）。
 const EMIT_INTERVAL: Duration = Duration::from_millis(100);
 

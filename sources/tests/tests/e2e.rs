@@ -95,7 +95,8 @@ async fn password_auth_and_exec() -> Result<()> {
     reader.read_to_end(&mut out).await?;
     let text = String::from_utf8_lossy(&out);
     assert!(text.contains("rustshell-e2e-ok"), "exec 输出缺标记：{text}");
-    assert!(text.contains("testuser"), "exec 输出缺用户名：{text}");
+    let user = env_or("RUSTSHELL_E2E_USER", "testuser");
+    assert!(text.contains(&user), "exec 输出缺用户名 {user}：{text}");
     Ok(())
 }
 
@@ -184,5 +185,66 @@ async fn wrong_password_rejected() -> Result<()> {
         !res.success(),
         "意外结果：{res:?}（错误密码应被拒绝或要求重试）"
     );
+    Ok(())
+}
+
+/// P2.8 吞吐基准：1GB 单通道 SFTP 下载（32KiB 分块，与 src-tauri transfer.rs CHUNK 一致）。
+/// 需 `RUSTSHELL_E2E_BENCH=1` 显式启用（默认跳过；服务器需 ≥1GB /tmp 空间）。
+/// 产物打印 MB/s，与 scp 基线对比（差距 >2× 时实施并行多通道分片）。
+#[tokio::test]
+async fn bench_sftp_1g_download() -> Result<()> {
+    if std::env::var("RUSTSHELL_E2E_BENCH").ok().as_deref() != Some("1") {
+        eprintln!("[bench] 跳过（设 RUSTSHELL_E2E_BENCH=1 启用）");
+        return Ok(());
+    }
+    let mut session = connect_authed(
+        Some(&env_or("RUSTSHELL_E2E_PASSWORD", "testpass")),
+        None,
+    )
+    .await?;
+    let remote = "/tmp/rustshell-1g.bin";
+
+    // 准备 1GB 测试文件（已存在则跳过；read_to_end 等 dd 结束，避免与下载竞争）
+    {
+        let mut ch = session.channel_open_session().await?;
+        ch.exec(
+            true,
+            format!("[ -f {remote} ] || dd if=/dev/zero of={remote} bs=1m count=1024 conv=fsync"),
+        )
+        .await?;
+        let mut out = Vec::new();
+        ch.make_reader().read_to_end(&mut out).await?;
+        let msg = String::from_utf8_lossy(&out);
+        if !msg.contains("no space") && msg.contains("No space") {
+            bail!("服务器空间不足：{msg}");
+        }
+        eprintln!("[bench] 测试文件就绪：{remote}");
+    }
+
+    // 单通道 SFTP 下载计时
+    let ch = session.channel_open_session().await?;
+    ch.request_subsystem(true, "sftp").await?;
+    let sftp = russh_sftp::client::SftpSession::new(ch.into_stream())
+        .await
+        .context("SFTP 会话建立失败")?;
+    let mut file = sftp.open(remote).await.context("打开远端文件失败")?;
+    let mut buf = vec![0u8; 256 * 1024]; // 与 transfer.rs CHUNK 一致（P2.8 基准值）
+    let mut total: u64 = 0;
+    let start = std::time::Instant::now();
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+    }
+    let secs = start.elapsed().as_secs_f64();
+    println!(
+        "[bench] 1GB 单通道 SFTP 下载：{:.2}s = {:.2} MB/s（{} 字节）",
+        secs,
+        total as f64 / 1e6 / secs,
+        total
+    );
+    assert_eq!(total, 1024 * 1024 * 1024, "下载字节数不符（文件可能被截断）");
     Ok(())
 }
