@@ -28,7 +28,7 @@
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
 | P5 编辑器与传输完善 | ✅ 完成 | 4/4（5.1–5.4 全部完成） |
-| P6 打磨与发布 | ⬜ 未开始 | 0/9 |
+| P6 打磨与发布 | 🚧 进行中 | 2/9（6.2 主题、6.3 设置中心完成；语言 zh/en 延后） |
 
 ## 阻塞与风险
 
@@ -196,7 +196,7 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 已完成（5.1–5.4）、P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 已完成（5.1–5.4）、P6 进行中（6.2/6.3 完成）。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -298,3 +298,18 @@
   - IPC：`ipc/transfer.rs` += `transfer_pause`/`transfer_resume`（返回更新后 TransferTask 快照——暂停不发事件，前端用快照增量更新镜像）；lib.rs 注册
   - 前端：`client.ts` status 联合 += "Paused" + `transferPause`/`transferResume`；`stores/transfers.ts` += pause/resume actions（快照更新镜像；`clearFinished` 保留暂停中任务——非终态）；`TransferPanel.tsx` STATUS_TEXT += 已暂停、暂停/恢复按钮（Queued|Running 显暂停，Paused 显恢复，取消按钮含 Paused）、筛选 chips（全部/进行中/已结束，`inFilter` 三态）；`styles.css` += `--warn: #f9e2af`（catppuccin 黄）+ `.fill-paused`/`.ts-paused`（琥珀）+ `.transfer-filters`/`.filter-chip.on`
   - **P5 编辑器与传输完善 4/4 完成**（运行时验收 M5「暂停→恢复→断点续传」待 B1/GUI；.app 重建中）
+
+### P6 打磨与发布
+
+- ✅ **6.2 主题系统**（16:00–16:10，commit 3a8e97b；cargo test 135/135、tsc + vite build 通过）
+  - 12 套内置主题 JSON（`sources/web/themes/`，静态导入无运行时 fetch）：catppuccin-mocha（默认，值同原 XTERM_THEME）/catppuccin-latte/tokyo-night/dracula/gruvbox-dark/one-dark/nord/solarized-dark/solarized-light/monokai/github-dark/ayu-mirage；schema `{name,bg,panel,fg,fgDim,border,accent,ok,err,warn,cursor,ansi[16]}`（PLAN §3.10 最小集超集，导入导出兼容最小集）
+  - `lib/themes.ts`：`normalizeTheme`（bg/fg 必需 #rrggbb 校验；派生兜底 accent=ansi[4]/ok=ansi[2]/err=ansi[1]/warn=ansi[3]，panel/fgDim/border 兜底 bg 系）+ `toXtermTheme`（ITheme 映射，selection=accent+"55"）+ `applyThemeCss`（9 个 CSS 变量 documentElement.setProperty + colorScheme 按 YIQ 亮度切换）
+  - 后端：`ipc/settings.rs` 三命令 `settings_get/settings_set/settings_all`（State<Db>；键值表 ON CONFLICT 覆写）+ `dao::list_settings` + Db 方法；lib.rs generate_handler 注册
+  - 前端：`stores/settings.ts`（zustand；持久化键 theme/customThemes/terminal.fontSize/terminal.lineHeight/terminal.fontFamily/monitor.intervalSec/transfer.concurrency；load 幂等+clamp+损坏 JSON 跳过）；`SettingsPanel.tsx`（modal：主题 swatch 3 列网格+当前主题高亮+导入 JSON 文件/导出下载+自定义主题删除回退默认）；`TerminalView` termRef/fitRef + 设置变更 effect 联动（**坑：@xterm/xterm 5.x 无 setOptions（TS2551），直接改 `term.options.*` 对象**，字号/行距变更自动 fit）；App.tsx 设置按钮+mount `settingsLoad()`；styles.css 设置面板样式段
+  - ⏳ 运行时目视验收（主题切换联动）待 GUI 实测
+- ✅ **6.3 设置中心**（同上 commit 3a8e97b）
+  - 终端：字号 8-28 / 行距 1.0-2.0（step 0.1）/ 字体族（默认 ui-monospace 栈）——实时生效（term.options 联动）
+  - 监控：采样间隔 1-60 秒——持久化 `monitor.intervalSec` + 立即同步 monitor store `setIntervalMs`（采样中自动以新间隔重启；load 时同样同步）
+  - 传输：并发 1-10——lib.rs setup 启动读 `transfer.concurrency` → `TransferManager::with_concurrency(clamp(1,10))`（**重启生效**，UI 已注记）；删 `TransferManager::new()`（dead_code）只留带参构造
+  - **偏差**：语言 zh/en（PLAN 6.3 清单）本轮延后——全量 i18n 工作量大且 MVP 用户为中文运维，记入待办
+- 待办（P6 剩余）：6.1 代理支持、6.4 端口转发 GUI、6.5 打包完善（DMG 需沙箱外 hdiutil 权限，本轮 .app 已手动构建至根目录）、6.6 签名（需证书）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、6.8 日志（tracing 已有基础）、6.9 端到端实测（B1）
