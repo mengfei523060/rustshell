@@ -99,7 +99,7 @@ export default function IntegrationDialog({ sessionId, open, onClose }: Props) {
 
         <p className="integration-hint">
           向远端 rc 文件写入带标记的幂等钩子块（重复安装不会重复追加；可一键卸载）。
-          安装后需重新登录或 <code>source</code> 对应 rc 生效；配合工具栏「跟随」开关，
+          安装后自动在当前终端 source 对应 rc 生效（终端未开则下次启动 shell 生效）；配合工具栏「跟随」开关，
           终端 <code>cd</code> 时文件面板自动跳转。
         </p>
 

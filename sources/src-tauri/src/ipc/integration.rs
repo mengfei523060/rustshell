@@ -28,9 +28,14 @@ pub async fn integration_install(
 ) -> Result<IntegrationInfo, String> {
     let shell = parse_shell(shell.as_deref())?;
     let sftp = require_sftp(&mgr, &id)?;
-    integration::install(&sftp, shell)
+    let info = integration::install(&sftp, shell)
         .await
-        .map_err(|e| e.frontend_message())
+        .map_err(|e| e.frontend_message())?;
+    // P6.5：安装成功后立即在当前终端生效——把 `source <rc>` 当作键入写入 PTY，
+    // 否则已打开的 shell 要重新登录/手动 source 才发 OSC 7（「跟随没作用」的主因）。
+    // 终端未打开时 push_stdin 返回 false，自然跳过（下次启动 shell 即生效）。
+    let _ = mgr.push_stdin(&id, format!("source {}\n", info.path).into_bytes());
+    Ok(info)
 }
 
 /// 卸载钩子（bash/zsh 移除标记块；fish 删除专用文件）。
