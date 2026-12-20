@@ -84,7 +84,7 @@
   - 前端：`ipc/client.ts` 加 Session/Group/SessionDraft 类型 + 9 个 invoke 封装；`stores/sessions.ts`（zustand：load/saveSession/removeSession/reorder/saveGroup 返回 Group|null/removeGroup/reorderGroups）；`components/session/SessionTree.tsx`（树渲染+右键菜单 CRUD+内联重命名+HTML5 拖拽排序/跨组移动）；`components/session/ConnectDialog.tsx`（新建会话向导：名称/主机/端口/用户/认证方式，密码字段禁用待 1.3 keyring）；App.tsx 侧栏接入 + 状态栏会话数；styles.css 追加树/菜单/模态样式
   - ✅ 验证：`cargo` 编译通过（仅剩 settings/migration_count 等未接线 dead_code 警告）；前端 `tsc --noEmit` + `npm run build`（vite 6.4.6，157.7 KB js）通过；`tauri dev --no-dev-server` 启动成功——日志「数据库迁移完成：v1」「SQLite 就绪」，窗口运行中（pid 47732）
   - 🔧 修复：日志初始化在沙箱下仍 panic——`create_dir_all` 对已存在目录返回 Ok 但 `rolling::daily` 创建日志文件被拒即 panic；改为探针文件（OpenOptions append 试探 → 成功才用 rolling appender，失败回退 stderr）
-  - ⏳ 待办：用户目视确认窗口（侧栏会话树 + 新建会话 + 右键菜单 + 拖拽）；cua 截图验证因授权超时未做
+  - ✅ GUI 目视验证完成（17:10–17:15，cua 授权后）：向导渲染/键入/校验/测试连接错误提示均实测（见下「GUI 目视验证」节）；会话树空态渲染已验证；保存后会话节点渲染未目视（自动化键入焦点漂移中断，dao 单测覆盖存储层）
 
 - ✅ **1.3 keyring 封装（密码只进钥匙串）**（11:23–11:50，代码完成+测试通过，运行时目视验收待用户）
   - `sources/src-tauri/src/creds.rs`：service="rustshell"、username=session_id 的钥匙串封装——`set_credential`（空密码本地拒绝）/`get_credential`（NoEntry→None）/`has_credential`（只回存在性）/`clear_credential`（幂等）；全同步阻塞，IPC 层 spawn_blocking
@@ -332,7 +332,7 @@
   - `lib/themes.ts`：`normalizeTheme`（bg/fg 必需 #rrggbb 校验；派生兜底 accent=ansi[4]/ok=ansi[2]/err=ansi[1]/warn=ansi[3]，panel/fgDim/border 兜底 bg 系）+ `toXtermTheme`（ITheme 映射，selection=accent+"55"）+ `applyThemeCss`（9 个 CSS 变量 documentElement.setProperty + colorScheme 按 YIQ 亮度切换）
   - 后端：`ipc/settings.rs` 三命令 `settings_get/settings_set/settings_all`（State<Db>；键值表 ON CONFLICT 覆写）+ `dao::list_settings` + Db 方法；lib.rs generate_handler 注册
   - 前端：`stores/settings.ts`（zustand；持久化键 theme/customThemes/terminal.fontSize/terminal.lineHeight/terminal.fontFamily/monitor.intervalSec/transfer.concurrency；load 幂等+clamp+损坏 JSON 跳过）；`SettingsPanel.tsx`（modal：主题 swatch 3 列网格+当前主题高亮+导入 JSON 文件/导出下载+自定义主题删除回退默认）；`TerminalView` termRef/fitRef + 设置变更 effect 联动（**坑：@xterm/xterm 5.x 无 setOptions（TS2551），直接改 `term.options.*` 对象**，字号/行距变更自动 fit）；App.tsx 设置按钮+mount `settingsLoad()`；styles.css 设置面板样式段
-  - ⏳ 运行时目视验收（主题切换联动）待 GUI 实测
+  - ✅ GUI 目视验收完成：主题切换 Tokyo Night 全局生效（UI 变色+swatch 高亮），切回 Mocha 像素级还原（截图哈希一致）；见下「GUI 目视验证」节
 - ✅ **6.3 设置中心**（同上 commit 3a8e97b）
   - 终端：字号 8-28 / 行距 1.0-2.0（step 0.1）/ 字体族（默认 ui-monospace 栈）——实时生效（term.options 联动）
   - 监控：采样间隔 1-60 秒——持久化 `monitor.intervalSec` + 立即同步 monitor store `setIntervalMs`（采样中自动以新间隔重启；load 时同样同步）
@@ -356,4 +356,10 @@
   - `RustShell.app` 已重建至 rustshell 根目录（11.0 MiB，16:34）——含 6.1 代理/6.2 主题/6.3 设置中心/6.8 日志/兼容模式开关全部代码；v0.1.0、图标齐全
   - **build_app.sh 改 `--bundles app`**：DMG 需 hdiutil（沙箱内 `hdiutil create failed - 操作不被允许`），CI/沙箱外可改回 `--bundles dmg,app`
   - ⏳ DMG 格式待沙箱外 hdiutil 权限（或用户终端自行 `hdiutil create`）
+- ✅ **GUI 目视验证**（17:10–17:15；用户授权 cua 后对 RustShell.app 实测；截图存 `gui-verification/`）
+  - 01 主布局：四区（会话树侧栏/顶部 tabbar/命令栏/主区+状态栏）、欢迎页、IPC 往返徽章、footer「P6 · PLAN v1.1」——正常
+  - 02 连接向导：全控件渲染（名称/分组/主机/端口/用户名/认证方式/密码安全框「只存系统钥匙串，不落库、不回显」/代理/兼容模式复选框/四按钮）；键入主机+用户名成功；密码留空点「测试连接」→ 红字「连接错误：未保存密码凭据…」——证明 GUI→IPC→russh→服务器 链路到认证边界全通
+  - 03/04 设置面板：12 主题 swatch+导入导出+终端三滑块+采样间隔+传输并发+日志目录/导出；Tokyo Night 切换全局生效、切回 Mocha 还原
+  - tabbar 传输/文件/监控/命令/快捷/设置 切换按钮状态正常（文件/监控无会话时 disabled 符合设计）
+  - ⏳ 留待用户：输入密码后的真实连接+终端/SFTP/监控面板目视（密码字段按规则不代输）；保存会话后树节点渲染
 - 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.6 签名（需 Developer ID 证书 + notarytool 凭据）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、DMG（沙箱外权限）、端到端实测（B1 测试服务器）
