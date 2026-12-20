@@ -420,3 +420,11 @@
   - 实测：Cmd+F 搜索条弹出（右上浮条 + ↑↓×）
 - 验证：cargo check 0 警告；cargo test **142/142**；vite build 通过；.app 重建 + ad-hoc 签名后 GUI 实测四项全过
 - 踩坑：沙箱 bash `nohup` 直启二进制拿不到钥匙串（`UNIQ(Operation not permitted)`），须 `open RustShell.app` 走 LaunchServices；`build_app.sh` 必须带 `CARGO_HOME=/Users/dream/ai/shell/.cargo`
+
+### P6.15 侧栏状态区分隔线化 + 文件面板默认打开 + 未/已连接布局一致（19:52）
+
+- 用户要求：「打开默认未连接界面和连接后的界面布局调整一致，文件窗口默认打开，左侧栏监控背景框去掉，和会话窗口用分隔线」。
+- `ServerStatusCard.tsx`：无活动会话时不再 `return null`，改渲染 `.sc-idle` 提示条（「未连接 · 双击左侧会话打开终端」）——侧栏结构未/已连接一致，不再跳变。
+- `styles.css` `.status-card`：去 `background/border/border-radius`，改 `margin: -12px -12px 10px; padding: 10px 12px 8px; border-bottom: 1px solid var(--border)` 通栏分隔线（负margin 抵消侧栏 padding 使线通到边）。
+- `stores/files.ts` `open` 默认 `false → true`：文件面板默认打开（互斥逻辑不变：与监控/命令面板不同屏展开）。
+- 验证：vite build 通过；.app 重建重签重启；GUI 实测未连接态（提示条+分隔线）与连接态（指标区+分隔线+终端+默认打开的文件面板已列目录）均符合。

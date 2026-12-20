@@ -108,7 +108,12 @@ export default function ServerStatusCard({ activeId }: { activeId: string | null
   const ping = usePing((s) => (activeId ? s.pings[activeId] : undefined));
 
   const session = sessions.find((s) => s.id === activeId) ?? null;
-  if (!activeId || !session) return null;
+  // 布局一致性：未连接时也渲染同一条状态区（分隔线样式），避免侧栏结构跳变
+  if (!activeId || !session) {
+    return (
+      <div className="status-card sc-idle">未连接 · 双击左侧会话打开终端</div>
+    );
+  }
 
   const live = monitorSessionId === activeId;
   const latest = live && points.length > 0 ? points[points.length - 1] : null;

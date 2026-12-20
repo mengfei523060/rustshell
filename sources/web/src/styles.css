@@ -2180,15 +2180,18 @@ body {
 }
 
 /* ===== P6.10 侧栏服务器状态卡（仿 FinalShell 左栏顶部状态区） ===== */
+/* P6.15 调整：去背景框，改通栏分隔线与会话区分离 */
 .status-card {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 10px;
-  margin-bottom: 10px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  margin: -12px -12px 10px;
+  padding: 10px 12px 8px;
   font-size: 11px;
   line-height: 1.5;
 }
+.sc-idle { color: var(--fg-dim); }
 .sc-head {
   display: flex;
   align-items: baseline;

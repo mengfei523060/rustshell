@@ -91,7 +91,7 @@ export function sortEntries(
 
 export const useFiles = create<FilesState>((set, get) => ({
   sessionId: null,
-  open: false,
+  open: true,
   cwd: null,
   history: [],
   entries: [],
