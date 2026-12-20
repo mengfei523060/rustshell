@@ -27,7 +27,7 @@
 | P2 SFTP 文件管理 | 🚧 进行中 | 7/8（2.8 吞吐基准待实测） |
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
-| P5 编辑器与传输完善 | 🚧 进行中 | 2/4（5.1、5.2 完成；5.3–5.4 待） |
+| P5 编辑器与传输完善 | ✅ 完成 | 4/4（5.1–5.4 全部完成） |
 | P6 打磨与发布 | ⬜ 未开始 | 0/9 |
 
 ## 阻塞与风险
@@ -196,7 +196,7 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 进行中（5.1、5.2 完成）、P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 已完成（5.1–5.4）、P6 未开始。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -284,3 +284,17 @@
   - 前端：`client.ts` kind 扩展 + packDownload/packUpload 封装；`TransferPanel.tsx` kindBadge 四类型徽标（📦↑/📦↓）；`FileBrowser.tsx` 目录条目右键菜单 += 📦 打包下载 / 📦 打包上传到此处（目录对话框选目标）
   - 测试：pack 10 个（shell_quote/命令构造/roundtrip/字节精确/两种取消/空目录/穿越拒绝/手写最小 tar 验证解包侧防护/local_dir_stats）
   - ⏳ 实测（真实服务器打包/解包/取消）归 P6.4 端到端实测（B1）
+- ✅ **5.3 下载断点续传**（15:33–15:35，commit c05bea2；cargo test 135/135 绿）
+  - 下载 worker 写本地临时文件 `<dst>.part`；`TransferTask` += `partial_path`（serde camelCase `partialPath`，前端镜像忽略该字段不受影响）；`set_partial`/`clear_partial` 维护
+  - 续读逻辑（run_download）：`.part` 已存在 → 取其大小作 offset，`sftp.open` 后 russh-sftp 4.0 File `seek(Start(offset))` 续读（`AsyncSeekExt`；read 自带 offset 语义）；远端 `metadata().len()` 与 `.part` 大小比对——一致且非空 → 续传；不一致/空 → 删除临时文件从头下载（安全优先，远端文件已变化时旧分片无效）
+  - 完成时 `.part` 原子改名 `posix_rename` 到最终 dst；失败/取消保留 `.part`（下次重试可续）；`finish()` 非 Done 终态不清理（供重试复用）——与 P2.3「失败保留半截文件」语义衔接
+  - 坑：russh-sftp 4.0 `FileAttributes` 无 `.size()` 方法 → 用 `.len()`（file_attrs.rs:257，字段 `pub size: Option<u64>` :194）
+  - 测试：`history_add_dedup_and_scope` 断言修正 4→3（dao.rs:816，s1 重复去重+空命令忽略后实剩 3 条）
+  - ⏳ 实测（中断→续传字节校验）归 P6.4 端到端实测（B1）
+- ✅ **5.4 传输队列完善：暂停/恢复 + 失败筛选 + 系统通知**（15:36–15:55，commit d7d4230 + c9d947a；cargo test 135/135、tsc + vite build 通过）
+  - 后端 `sftp/transfer.rs`：`TransferStatus` += `Paused`；`PauseCtl{paused: AtomicBool}` + `TransferManager.pauses: Mutex<HashMap<String, Arc<PauseCtl>>>`（register/finish 同步维护）；`pause(id)`（Queued|Running→Paused）/`resume(id)`（Paused→Running+清标记）/`pause_flag(id)`；worker 暂停守护 `wait_if_paused`：chunk 边界 150ms 轮询（暂停期间无 IO、无唤醒风暴），取消标记优先退出；`set_running` 尊重暂停标记（排队中暂停竞态：pause() 先置 Paused、worker 后 set_running 时保持 Paused 不覆盖）+ `ensure_paused` 双保险；锁序 tasks→pauses 无逆向
+  - 打包传输暂停：下载在 `download_stream` 消息循环边界 `wait_if_paused`（远端 tar 因管道背压自然停顿）；上传在打包线程（spawn_blocking）进度回调处轮询 sleep（专属阻塞线程可接受；PipeRead 无数据自然停流，远端 tar 阻塞在 stdin，恢复后继续）
+  - 系统通知：`tauri-plugin-notification = "2"`（v2.8.1）；`finish()` Done/Failed 发通知（`NotificationExt::notification().builder().title("rustshell · …").body(文件名+结果+error).show()`，尽力而为，权限未授予静默忽略；Cancelled 不发）；lib.rs `.plugin(tauri_plugin_notification::init())`；**坑**：capabilities 权限 id 必须冒号格式 `notification:default`（写 `notification-default` 时 tauri dev 构建失败 "Permission notification-default not found"）；gen/schemas 自动更新随 c9d947a 提交
+  - IPC：`ipc/transfer.rs` += `transfer_pause`/`transfer_resume`（返回更新后 TransferTask 快照——暂停不发事件，前端用快照增量更新镜像）；lib.rs 注册
+  - 前端：`client.ts` status 联合 += "Paused" + `transferPause`/`transferResume`；`stores/transfers.ts` += pause/resume actions（快照更新镜像；`clearFinished` 保留暂停中任务——非终态）；`TransferPanel.tsx` STATUS_TEXT += 已暂停、暂停/恢复按钮（Queued|Running 显暂停，Paused 显恢复，取消按钮含 Paused）、筛选 chips（全部/进行中/已结束，`inFilter` 三态）；`styles.css` += `--warn: #f9e2af`（catppuccin 黄）+ `.fill-paused`/`.ts-paused`（琥珀）+ `.transfer-filters`/`.filter-chip.on`
+  - **P5 编辑器与传输完善 4/4 完成**（运行时验收 M5「暂停→恢复→断点续传」待 B1/GUI；.app 重建中）
