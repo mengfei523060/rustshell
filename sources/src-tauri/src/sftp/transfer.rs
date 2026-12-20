@@ -43,6 +43,10 @@ pub const TRANSFER_EVENT: &str = "rustshell://transfer";
 pub enum TransferKind {
     Upload,
     Download,
+    /// 打包上传（P5.2：本地目录 → 远端目录，单条 tar.gz 流）。
+    PackUpload,
+    /// 打包下载（P5.2：远端路径 → 本地目录，单条 tar.gz 流）。
+    PackDownload,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
@@ -144,7 +148,8 @@ impl TransferManager {
     }
 
     /// 登记新任务（Queued）并返回带 seq 的副本；同时注册取消标记。
-    async fn register(&self, session_id: String, kind: TransferKind, src: String, dst: String, total: u64) -> TransferTask {
+    /// pub(crate)：P5.2 打包传输 worker（sftp::pack）跨模块复用同一队列。
+    pub(crate) async fn register(&self, session_id: String, kind: TransferKind, src: String, dst: String, total: u64) -> TransferTask {
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let task = TransferTask {
             id: uuid::Uuid::new_v4().to_string(),
@@ -170,7 +175,7 @@ impl TransferManager {
     }
 
     /// 任务进入 Running（worker 获得并发许可后）。
-    async fn set_running(&self, id: &str) {
+    pub(crate) async fn set_running(&self, id: &str) {
         let mut map = self.tasks.lock().await;
         if let Some(t) = map.get_mut(id) {
             t.status = TransferStatus::Running;
@@ -178,7 +183,7 @@ impl TransferManager {
     }
 
     /// 更新已传输字节数（worker 每 chunk 调用；不发光事件——节流由 worker 控制）。
-    async fn set_done(&self, id: &str, done: u64) {
+    pub(crate) async fn set_done(&self, id: &str, done: u64) {
         let mut map = self.tasks.lock().await;
         if let Some(t) = map.get_mut(id) {
             t.done_bytes = done;
@@ -186,7 +191,7 @@ impl TransferManager {
     }
 
     /// 终态写入 + 事件发射 + 清理取消标记。
-    async fn finish(&self, app: &AppHandle, id: &str, status: TransferStatus, error: Option<String>) {
+    pub(crate) async fn finish(&self, app: &AppHandle, id: &str, status: TransferStatus, error: Option<String>) {
         let (done, total, task_id) = {
             let mut map = self.tasks.lock().await;
             let t = map.get_mut(id);
@@ -218,10 +223,20 @@ impl TransferManager {
             },
         );
     }
+
+    /// 并发许可信号量（P5.2 打包 worker 跨模块使用）。
+    pub(crate) fn sem(&self) -> &Semaphore {
+        &self.sem
+    }
+
+    /// 取任务取消标记（P5.2 打包 worker 跨模块使用；任务不存在 → 永假标记）。
+    pub(crate) async fn cancel_flag(&self, id: &str) -> Arc<AtomicBool> {
+        self.cancels.lock().await.get(id).cloned().unwrap_or_default()
+    }
 }
 
 /// 进度事件发射（worker 节流后调用；自由函数，worker 持有局部 done）。
-fn emit_progress(app: &AppHandle, task_id: &str, done: u64, total: u64, speed_bps: u64) {
+pub(crate) fn emit_progress(app: &AppHandle, task_id: &str, done: u64, total: u64, speed_bps: u64) {
     let _ = app.emit(
         TRANSFER_EVENT,
         ProgressEvent {
@@ -236,7 +251,7 @@ fn emit_progress(app: &AppHandle, task_id: &str, done: u64, total: u64, speed_bp
 }
 
 /// 平均速度（字节/秒）：done / 已运行时长。
-fn speed_of(done: u64, start: Instant) -> u64 {
+pub(crate) fn speed_of(done: u64, start: Instant) -> u64 {
     let millis = start.elapsed().as_millis().max(1) as u64;
     done.saturating_mul(1000) / millis
 }

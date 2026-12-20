@@ -6,6 +6,7 @@ pub mod credentials;
 pub mod integration;
 pub mod monitor;
 pub mod netdiag;
+pub mod pack;
 pub mod sessions;
 pub mod settings;
 pub mod sftp;

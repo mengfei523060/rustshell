@@ -165,6 +165,9 @@ pub fn run() {
             ipc::transfer::transfer_list,
             ipc::transfer::transfer_cancel,
             ipc::transfer::transfer_retry,
+            // P5.2 打包传输（PLAN §3.6：tar.gz 单流，千文件目录提速）
+            ipc::pack::pack_download,
+            ipc::pack::pack_upload,
             // P2.6 目录跟随集成钩子（PLAN §2.5 install_integration + 卸载/状态扩展）
             ipc::integration::integration_install,
             ipc::integration::integration_uninstall,

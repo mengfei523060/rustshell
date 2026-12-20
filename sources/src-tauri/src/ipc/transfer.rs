@@ -11,6 +11,7 @@ use russh_sftp::client::SftpSession;
 use tauri::{AppHandle, State};
 
 use crate::sftp::transfer::{self, TransferManager, TransferStatus};
+use crate::sftp::pack;
 use crate::ssh::manager::SessionManager;
 use crate::store::Db;
 
@@ -124,30 +125,71 @@ pub async fn transfer_retry(
     ) {
         return Err("[OTHER] 仅失败或已取消的任务可重试".into());
     }
-    let sftp = ensure_sftp(&db, &mgr, &task.session_id).await?;
     let tm = tm.inner().clone();
-    match task.kind {
-        transfer::TransferKind::Download => {
-            // 原目标目录 = dst 的父目录
-            let local_dir = std::path::Path::new(&task.dst)
-                .parent()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|| ".".into());
-            transfer::enqueue_download(
-                &app,
-                tm,
-                &task.session_id,
-                sftp,
-                &task.src,
-                &local_dir,
-            )
-            .await
-        }
-        transfer::TransferKind::Upload => {
-            let remote_dir = transfer::remote_parent(&task.dst);
-            transfer::enqueue_upload(&app, tm, &task.session_id, sftp, &[task.src], &remote_dir)
+    let ids: Vec<String> = match task.kind {
+        // 打包传输重试（P5.2）：无需 SFTP 会话——数据连接 exec 通道
+        //（monitor_handle 懒建立）；src 重建：下载=路径表 split('\n')，上传=本地目录。
+        transfer::TransferKind::PackDownload | transfer::TransferKind::PackUpload => {
+            let sess = db
+                .get_session(&task.session_id)
                 .await
+                .map_err(err)?
+                .ok_or_else(|| format!("会话不存在：{}", task.session_id))?;
+            let handle = mgr
+                .monitor_handle(&sess)
+                .await
+                .map_err(|e| e.frontend_message())?;
+            let id = match task.kind {
+                transfer::TransferKind::PackDownload => {
+                    let paths: Vec<String> = task
+                        .src
+                        .split('\n')
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                    pack::enqueue_pack_download(
+                        &app, tm, handle, &task.session_id, paths, task.dst,
+                    )
+                    .await
+                    .map_err(|e| e.frontend_message())?
+                }
+                transfer::TransferKind::PackUpload => {
+                    pack::enqueue_pack_upload(
+                        &app, tm, handle, &task.session_id, task.src, task.dst,
+                    )
+                    .await
+                    .map_err(|e| e.frontend_message())?
+                }
+                _ => unreachable!(),
+            };
+            vec![id]
         }
-    }
-    .map_err(|e| e.frontend_message())
+        _ => {
+            let sftp = ensure_sftp(&db, &mgr, &task.session_id).await?;
+            match task.kind {
+                transfer::TransferKind::Download => {
+                    // 原目标目录 = dst 的父目录
+                    let local_dir = std::path::Path::new(&task.dst)
+                        .parent()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| ".".into());
+                    transfer::enqueue_download(
+                        &app, tm, &task.session_id, sftp, &task.src, &local_dir,
+                    )
+                    .await
+                    .map_err(|e| e.frontend_message())?
+                }
+                transfer::TransferKind::Upload => {
+                    let remote_dir = transfer::remote_parent(&task.dst);
+                    transfer::enqueue_upload(
+                        &app, tm, &task.session_id, sftp, &[task.src], &remote_dir,
+                    )
+                    .await
+                    .map_err(|e| e.frontend_message())?
+                }
+                _ => unreachable!(),
+            }
+        }
+    };
+    Ok(ids)
 }
