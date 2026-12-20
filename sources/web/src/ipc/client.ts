@@ -383,3 +383,38 @@ export const pingStart = (
 /** 停止 ping（幂等）。 */
 export const pingStop = (sessionId: string) =>
   invoke<void>("ping_stop", { sessionId });
+
+// ---- P3.6 路由追踪（PLAN §2.5：traceroute_once 单次语义）----
+
+/** 单跳（后端 TraceHop）。 */
+export interface TraceHop {
+  /** 跳号（1 起）。 */
+  hop: number;
+  /** 反向 DNS 主机名（仅 Unix traceroute；不可解析/Windows → null）。 */
+  host: string | null;
+  /** IP（超时行可能为 null）。 */
+  ip: string | null;
+  /** 3 个探测的 RTT（ms）；null = 该探测超时。 */
+  rtts: (number | null)[];
+}
+
+/** 一次 traceroute 结果（后端 TraceResult）。 */
+export interface TraceResult {
+  host: string;
+  hops: TraceHop[];
+  /** traceroute/tracert 均不可用。 */
+  unavailable: boolean;
+  error: string | null;
+}
+
+/**
+ * 单次路由追踪。
+ * - 传 sessionId：后端自动解析 host。
+ * - 传 host（无 sessionId）：直接追踪该主机。
+ * - maxHops 默认 30（后端 clamp 1..=60）。
+ */
+export const tracerouteOnce = (
+  sessionId: string | null,
+  host: string | null,
+  maxHops?: number | null,
+) => invoke<TraceResult>("traceroute_once", { sessionId, host, maxHops });

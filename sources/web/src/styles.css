@@ -1282,3 +1282,49 @@ body {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* ---- P3.6 路由追踪模态 ---- */
+.trace-modal {
+  width: 560px;
+}
+.trace-running {
+  padding: 8px 0;
+  color: var(--fg-dim, #888);
+  font-size: 13px;
+}
+.trace-empty {
+  padding: 8px 0;
+  color: var(--fg-dim, #888);
+  font-size: 13px;
+}
+.trace-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-family: var(--mono, monospace);
+  margin: 8px 0;
+}
+.trace-table th {
+  text-align: left;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-dim, #888);
+  font-weight: 500;
+}
+.trace-table td {
+  padding: 3px 6px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.12);
+}
+.trace-table tr.trace-timeout td {
+  color: var(--fg-dim, #888);
+}
+.trace-host {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trace-rtt {
+  display: inline-block;
+  min-width: 58px;
+}

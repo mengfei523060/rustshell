@@ -174,7 +174,8 @@ pub fn run() {
             ipc::monitor::monitor_clear,
             // P3.5 网络诊断（PLAN §2.5：Channel<PingEvent> 推送）
             ipc::netdiag::ping_start,
-            ipc::netdiag::ping_stop
+            ipc::netdiag::ping_stop,
+            ipc::netdiag::traceroute_once
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

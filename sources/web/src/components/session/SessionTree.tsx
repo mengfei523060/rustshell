@@ -10,6 +10,7 @@ import { useSessions } from "../../stores/sessions";
 import { useTerminals } from "../../stores/terminals";
 import { usePing } from "../../stores/ping";
 import ConnectDialog from "./ConnectDialog";
+import { TraceDialog } from "./TraceDialog";
 
 type MenuTarget =
   | { kind: "blank" }
@@ -45,6 +46,7 @@ export default function SessionTree() {
   const pingNow = usePing((s) => s.now); // 2s 心跳：驱动「断线」时效判定重渲染
   const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [traceFor, setTraceFor] = useState<Session | null>(null); // P3.6 路由追踪目标
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
   const [dropHint, setDropHint] = useState<string | null>(null); // 高亮目标行 id
   const dragRef = useRef<DragState | null>(null);
@@ -107,6 +109,7 @@ export default function SessionTree() {
       if (!s) return;
       if (action === "open-terminal") openTab(s.id, s.name);
       else if (action === "edit") setDialog({ mode: "edit", session: s });
+      else if (action === "traceroute") setTraceFor(s); // P3.6 路由追踪
       else if (action === "delete") {
         if (window.confirm(`删除会话「${s.name}」？（钥匙串条目 P1.3 起同步清理）`)) {
           await removeSession(s.id);
@@ -378,6 +381,9 @@ export default function SessionTree() {
               <div className="ctx-item" onClick={() => onMenuItem("open-terminal")}>
                 打开终端
               </div>
+              <div className="ctx-item" onClick={() => onMenuItem("traceroute")}>
+                路由追踪
+              </div>
               <div className="ctx-item" onClick={() => onMenuItem("edit")}>
                 编辑…
               </div>
@@ -395,6 +401,13 @@ export default function SessionTree() {
         initial={dialog?.mode === "edit" ? dialog.session : null}
         defaultGroupId={dialog?.mode === "create" ? dialog.groupId : null}
         onClose={() => setDialog(null)}
+      />
+
+      {/* 路由追踪（P3.6） */}
+      <TraceDialog
+        open={traceFor !== null}
+        host={traceFor?.host ?? ""}
+        onClose={() => setTraceFor(null)}
       />
 
       {/* 重命名分组（WKWebView 无 window.prompt，内联模态） */}
