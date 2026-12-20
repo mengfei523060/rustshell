@@ -26,8 +26,13 @@ interface FilesState {
   sortAsc: boolean;
   /** 数据连接状态（sftp_open/sftp_state） */
   dataConn: ConnState | null;
+  /** P2.5：OSC 7 跟随开关（终端 cd → 文件面板跳转；FinalShell 同屏形态） */
+  follow: boolean;
 
   setOpen: (open: boolean) => void;
+  setFollow: (follow: boolean) => void;
+  /** P2.5：OSC 7 跟随入口——绑定同会话 + 跟随开 + 数据连接就绪 + cwd 变化才跳转 */
+  followCwd: (sessionId: string, cwd: string) => Promise<void>;
   /** 绑定会话：建数据连接 → 载入主目录。sessionId=null 解绑。 */
   bind: (sessionId: string | null) => Promise<void>;
   /** 载入目录（进入子目录/后退/刷新统一入口；force=手动刷新，绕过缓存） */
@@ -95,8 +100,20 @@ export const useFiles = create<FilesState>((set, get) => ({
   sortKey: "name",
   sortAsc: true,
   dataConn: null,
+  follow: true,
 
   setOpen: (open) => set({ open }),
+
+  setFollow: (follow) => set({ follow }),
+
+  followCwd: async (sessionId, cwd) => {
+    const s = get();
+    if (!s.follow) return; // 用户关闭跟随
+    if (s.sessionId !== sessionId) return; // 面板绑定的是别的会话
+    if (s.dataConn !== "Ready") return; // 数据连接未就绪：不强制建立，等面板打开再说
+    if (s.cwd === cwd) return; // 已在该目录（避免重复 loadDir 压栈）
+    await get().loadDir(cwd);
+  },
 
   bind: async (sessionId) => {
     if (sessionId === null) {

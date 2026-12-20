@@ -23,6 +23,12 @@ export default function App() {
   const setActive = useTerminals((s) => s.setActive);
   const closeTab = useTerminals((s) => s.closeTab);
   const active = tabs.find((t) => t.sessionId === activeId) ?? null;
+
+  // P2.5：OSC 7 跟随——激活标签的 cwd 变化 → 文件面板跳转（开关在 FileBrowser 工具栏）。
+  const activeCwd = active?.cwd ?? null;
+  useEffect(() => {
+    if (activeId && activeCwd) void useFiles.getState().followCwd(activeId, activeCwd);
+  }, [activeId, activeCwd]);
   const filesOpen = useFiles((s) => s.open);
   const setFilesOpen = useFiles((s) => s.setOpen);
   const bindFiles = useFiles((s) => s.bind);

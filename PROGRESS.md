@@ -179,4 +179,10 @@
   - 前端：`client.ts` `sftpList(id, path, force=false)`；`stores/files.ts`——`loadDir(path, force?)` 成功后 `prefetchDirs`（§3.6 预取：后台拉当前目录前 8 个子目录非 force 入缓存，失败静默）；`refresh()` 走 force=true；FileBrowser 工具栏「刷新」按钮即手动刷新（已有 UI，语义升级为强制失效）
   - 验证：`cargo check --all-targets` 零警告；`cargo test` **49/49**（+4 缓存单测）；`tsc --noEmit` + `vite build` 通过；tauri dev 自动重编译重启（pid 87332，DirCache 注册）——webview 需 Cmd+R 加载新 dist
   - 偏差记录：PLAN 写「预取兄弟目录 stat」，实现为预取子目录完整列表（进入子目录=完整秒开，stat 信息更全）；「右键刷新」用工具栏刷新按钮承载（右键菜单仅条目级）
-- ⬜ 2.5–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.5–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **2.5 OSC 7 解析 + cwd 状态 + FileBrowser 跟随**（13:15–13:16，代码完成；跳转验证待 B1）
+  - OSC 7 解析（P1.6 已落）：`TerminalView.tsx` `term.parser.registerOscHandler(7, …)` → `file://host/path` 取 pathname → `terminals.setCwd(sessionId, cwd)`（标签级 cwd 状态）
+  - 本次新增跟随链路：`stores/files.ts` 加 `follow`（默认开）+ `setFollow` + `followCwd(sessionId, cwd)`——守卫：跟随开 + 面板绑定同会话 + `dataConn==="Ready"`（不强制建数据连接）+ cwd 变化（避免重复压栈）→ `loadDir(cwd)`
+  - `App.tsx`：激活标签 cwd 变化 useEffect → `useFiles.getState().followCwd(activeId, activeCwd)`（仅跟随激活标签，后台标签不劫持面板）
+  - `FileBrowser.tsx`：工具栏「跟随」切换按钮（`.tool-btn.active` 高亮；「刷新」title 更新为强制失效语义）
+  - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时「手工发 OSC 7 序列验证跳转」（§5 2.5 验收）待 B1：连上服务器后终端执行 `printf '\033]7;file://localhost/tmp\007'` 即触发跳转（无需 P2.6 集成）
+- ⬜ 2.6–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.6–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

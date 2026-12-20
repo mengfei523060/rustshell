@@ -63,6 +63,8 @@ export default function FileBrowser() {
   const sortAsc = useFiles((s) => s.sortAsc);
   const dataConn = useFiles((s) => s.dataConn);
   const history = useFiles((s) => s.history);
+  const follow = useFiles((s) => s.follow);
+  const setFollow = useFiles((s) => s.setFollow);
   const {
     loadDir,
     up,
@@ -243,8 +245,15 @@ export default function FileBrowser() {
         >
           上传
         </button>
-        <button className="tool-btn" disabled={loading} onClick={() => void refresh()} title="刷新">
+        <button className="tool-btn" disabled={loading} onClick={() => void refresh()} title="刷新（强制失效目录缓存）">
           ⟳
+        </button>
+        <button
+          className={"tool-btn" + (follow ? " active" : "")}
+          onClick={() => setFollow(!follow)}
+          title="OSC 7 跟随：终端 cd 时文件面板自动跳转"
+        >
+          跟随
         </button>
       </div>
 
