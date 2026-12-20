@@ -380,6 +380,20 @@ body {
   grid-column: span 2;
 }
 
+/* P6.1 代理开关：横向 checkbox 行 */
+.form-grid label.proxy-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg);
+}
+
+.form-grid label.proxy-toggle input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .form-grid .req {
   color: var(--err);
   margin-left: 2px;

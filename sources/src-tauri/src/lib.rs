@@ -143,6 +143,9 @@ pub fn run() {
             ipc::credentials::set_credential,
             ipc::credentials::clear_credential,
             ipc::credentials::has_credential,
+            // P6.1 代理凭据（钥匙串 `{id}:proxy`）
+            ipc::sessions::set_proxy_credential,
+            ipc::sessions::clear_proxy_credential,
             // P6.2/P6.3 设置与外观
             ipc::settings::settings_get,
             ipc::settings::settings_set,

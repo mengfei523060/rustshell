@@ -72,7 +72,7 @@ pub async fn save_session(
 
 #[tauri::command]
 pub async fn delete_session(db: State<'_, Db>, id: String) -> Result<(), String> {
-    // P1.3：级联清理钥匙串条目（幂等；失败不阻塞会话删除——孤儿条目可后续手动清理）。
+    // P1.3/P6.1：级联清理钥匙串条目（SSH 密码 + 代理密码；幂等；失败不阻塞删除）。
     if let Err(e) = tokio::task::spawn_blocking({
         let id = id.clone();
         move || crate::creds::clear_credential(&id)
@@ -80,6 +80,14 @@ pub async fn delete_session(db: State<'_, Db>, id: String) -> Result<(), String>
     .await
     {
         tracing::warn!("钥匙串级联清理任务失败（session={id}）：{e}");
+    }
+    if let Err(e) = tokio::task::spawn_blocking({
+        let id = id.clone();
+        move || crate::creds::clear_proxy_credential(&id)
+    })
+    .await
+    {
+        tracing::warn!("代理密码级联清理任务失败（session={id}）：{e}");
     }
     db.delete_session(&id).await.map_err(err)
 }
@@ -126,6 +134,10 @@ pub struct TestDraft {
     pub key_path: Option<String>,
     /// 一次性密码（连接向导「测试」按钮）：不落盘、不回显（PLAN §2.5「不回显」、§3.2）。
     pub password: Option<String>,
+    /// P6.1 代理配置 JSON（草稿探测用；已保存会话从 DB 读 proxy_json）
+    pub proxy_json: Option<String>,
+    /// 代理密码（草稿探测一次性传入；已保存会话从钥匙串 `{id}:proxy` 读）
+    pub proxy_password: Option<String>,
 }
 
 /// 连接+认证探测（§2.5）：不回显密码；首连返回待确认指纹（hostKey.pending）。
@@ -136,7 +148,8 @@ pub async fn test_connection(
     draft: TestDraft,
 ) -> Result<TestResult, String> {
     // 解析探测目标：已保存会话读 DB；未保存草稿用入参
-    let (host, port, user, auth_type, key_path) = if let Some(id) = draft.session_id.as_deref() {
+    let (host, port, user, auth_type, key_path, proxy_json) =
+        if let Some(id) = draft.session_id.as_deref() {
         let sess = db
             .get_session(id)
             .await
@@ -148,6 +161,7 @@ pub async fn test_connection(
             sess.user_name,
             sess.auth_type,
             sess.key_path,
+            sess.proxy_json,
         )
     } else {
         (
@@ -162,6 +176,7 @@ pub async fn test_connection(
                 .ok_or_else(|| "userName 必填（或提供 sessionId）".to_string())?,
             draft.auth_type.unwrap_or(AuthType::Password),
             draft.key_path.clone(),
+            draft.proxy_json.clone(),
         )
     };
     // 钥匙串查找 id：草稿用占位符（永远无钥匙串条目，密码必须随草稿传入）
@@ -177,12 +192,22 @@ pub async fn test_connection(
     )
     .await
     .map_err(|e| e.to_string())?;
+    // P6.1：代理解析（草稿密码一次性传入；已保存会话从钥匙串读）
+    let proxy = SessionManager::assemble_proxy(
+        proxy_json.as_deref(),
+        &keyring_id,
+        draft.proxy_password.as_deref(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(mgr
         .test(&TestTarget {
             host,
             port,
             user,
             auth,
+            proxy: proxy.as_ref().map(|(c, _)| c.clone()),
+            proxy_password: proxy.as_ref().and_then(|(_, p)| p.clone()),
         })
         .await)
 }
@@ -267,4 +292,24 @@ pub async fn pending_host_key(
     port: u16,
 ) -> Result<Option<HostKeyInfo>, String> {
     Ok(mgr.pending_host_key(&host, port))
+}
+
+// ---- P6.1 代理凭据（PLAN §3.9：密码入钥匙串，绝不回前端） ----
+
+/// 写入代理密码（钥匙串 `{session_id}:proxy`；空密码报错）。
+#[tauri::command]
+pub async fn set_proxy_credential(session_id: String, password: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crate::creds::set_proxy_credential(&session_id, &password))
+        .await
+        .map_err(|e| format!("钥匙串任务失败：{e}"))?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// 删除代理密码（幂等；关闭代理或删会话时调用）。
+#[tauri::command]
+pub async fn clear_proxy_credential(session_id: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || crate::creds::clear_proxy_credential(&session_id))
+        .await
+        .map_err(|e| format!("钥匙串任务失败：{e}"))?
+        .map_err(|e| format!("{e:#}"))
 }

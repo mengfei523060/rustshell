@@ -3,4 +3,5 @@
 pub mod client;
 pub mod events;
 pub mod manager;
+pub mod proxy;
 pub mod term_bridge;

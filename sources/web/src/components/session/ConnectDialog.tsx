@@ -1,5 +1,7 @@
-// 连接向导（P1.2/P1.3/P1.4，PLAN §5 步骤 1.2/1.3/1.4）：主机/端口/用户/认证方式/密钥选择。
+// 连接向导（P1.2/P1.3/P1.4/P6.1，PLAN §5 步骤 1.2/1.3/1.4 + §3.9 代理）：
+// 主机/端口/用户/认证方式/密钥选择 + 代理（SOCKS5/HTTP CONNECT）。
 // P1.3：密码只进系统钥匙串（set_credential 一次性写入），绝不落库、绝不回显。
+// P6.1：代理配置 JSON 落库（proxy_json）；代理密码只进钥匙串（`{id}:proxy`），绝不回显。
 // P1.4：「测试连接」探测（含首连指纹确认框）；「保存并连接」直连并打开终端标签。
 import { useEffect, useState } from "react";
 import {
@@ -7,6 +9,8 @@ import {
   hasCredential,
   pendingHostKey,
   setCredential,
+  setProxyCredential,
+  clearProxyCredential,
   testConnection,
   type AuthType,
   type Session,
@@ -36,6 +40,15 @@ interface FormState {
   keyPath: string;
   /** 仅存在于本次表单提交；编辑时永不回填（钥匙串密码不回显） */
   password: string;
+  // ---- P6.1 代理（PLAN §3.9）----
+  proxyEnabled: boolean;
+  proxyKind: "socks5" | "http";
+  proxyHost: string;
+  proxyPort: string;
+  /** 代理用户名（可空 = 无认证） */
+  proxyUser: string;
+  /** 代理密码：仅存在于本次表单提交，永不回填 */
+  proxyPass: string;
 }
 
 const emptyForm = (defaultGroupId?: string | null): FormState => ({
@@ -47,7 +60,61 @@ const emptyForm = (defaultGroupId?: string | null): FormState => ({
   authType: "password",
   keyPath: "",
   password: "",
+  proxyEnabled: false,
+  proxyKind: "socks5",
+  proxyHost: "",
+  proxyPort: "1080",
+  proxyUser: "",
+  proxyPass: "",
 });
+
+/** 解析会话 proxy_json 到表单（编辑回填；损坏 JSON 静默忽略） */
+type ProxyForm = Pick<
+  FormState,
+  "proxyEnabled" | "proxyKind" | "proxyHost" | "proxyPort" | "proxyUser"
+>;
+const NO_PROXY: ProxyForm = {
+  proxyEnabled: false,
+  proxyKind: "socks5",
+  proxyHost: "",
+  proxyPort: "1080",
+  proxyUser: "",
+};
+const parseProxyJson = (json: string | null): ProxyForm => {
+  if (!json) return NO_PROXY;
+  try {
+    const p = JSON.parse(json) as {
+      kind?: string;
+      host?: string;
+      port?: number;
+      username?: string;
+    };
+    if (!p.host) return NO_PROXY;
+    return {
+      proxyEnabled: true,
+      proxyKind: p.kind === "http" ? "http" : "socks5",
+      proxyHost: p.host,
+      proxyPort: String(p.port ?? 1080),
+      proxyUser: p.username ?? "",
+    };
+  } catch {
+    return NO_PROXY;
+  }
+};
+
+/** 表单 → proxy_json（禁用/未填返回 null = 不用代理） */
+const buildProxyJson = (f: FormState): string | null => {
+  if (!f.proxyEnabled || !f.proxyHost.trim()) return null;
+  const port = Number(f.proxyPort || 1080);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  const cfg: Record<string, unknown> = {
+    kind: f.proxyKind,
+    host: f.proxyHost.trim(),
+    port,
+  };
+  if (f.proxyUser.trim()) cfg.username = f.proxyUser.trim();
+  return JSON.stringify(cfg);
+};
 
 const fromSession = (s: Session): FormState => ({
   name: s.name,
@@ -58,6 +125,8 @@ const fromSession = (s: Session): FormState => ({
   authType: s.authType,
   keyPath: s.keyPath ?? "",
   password: "",
+  ...parseProxyJson(s.proxyJson),
+  proxyPass: "",
 });
 
 /** 测试结果展示状态 */
@@ -123,10 +192,17 @@ export default function ConnectDialog({
       return { ok: false, error: "端口须为 1–65535 的整数" };
     if (form.authType === "key" && !form.keyPath.trim())
       return { ok: false, error: "公钥认证需要填写私钥文件路径" };
+    // P6.1 代理校验（启用时必填项）
+    if (form.proxyEnabled) {
+      if (!form.proxyHost.trim()) return { ok: false, error: "请填写代理主机地址" };
+      const pport = Number(form.proxyPort || 0);
+      if (!Number.isInteger(pport) || pport < 1 || pport > 65535)
+        return { ok: false, error: "代理端口须为 1–65535 的整数" };
+    }
     return { ok: true, port };
   };
 
-  /** 组装探测草稿：已保存会话传 sessionId（密码走钥匙串）；新会话传字段+一次性密码 */
+  /** 组装探测草稿：已保存会话传 sessionId（密码/代理密码走钥匙串）；新会话传字段+一次性密码 */
   const testDraft = () => ({
     sessionId: initial?.id ?? null,
     host: form.host.trim(),
@@ -135,6 +211,8 @@ export default function ConnectDialog({
     authType: form.authType,
     keyPath: form.authType === "key" ? form.keyPath.trim() : null,
     password: form.password || null,
+    proxyJson: buildProxyJson(form),
+    proxyPassword: form.proxyPass || null,
   });
 
   /** 展示测试结果；首连 pending → 弹指纹确认框 */
@@ -178,6 +256,7 @@ export default function ConnectDialog({
     }
     const port = v.port;
     setErr(null);
+    const proxyJson = buildProxyJson(form);
     const saved = await saveSession({
       id: initial?.id ?? null,
       name: form.name.trim(),
@@ -187,7 +266,7 @@ export default function ConnectDialog({
       userName: form.userName.trim(),
       authType: form.authType,
       keyPath: form.authType === "key" ? form.keyPath.trim() : null,
-      proxyJson: initial?.proxyJson ?? null,
+      proxyJson,
     });
     if (!saved) {
       setErr("保存失败，详见状态栏错误信息");
@@ -201,6 +280,18 @@ export default function ConnectDialog({
         setErr(`会话已保存，但密码写入钥匙串失败：${String(e)}`);
         return null;
       }
+    }
+    // P6.1：代理密码只进钥匙串（`{id}:proxy`）。
+    // 填了新密码 → 覆盖；启用代理但留空 → 保留已存；关闭代理 → 清理旧条目。
+    try {
+      if (form.proxyEnabled && form.proxyUser.trim()) {
+        if (form.proxyPass) await setProxyCredential(saved.id, form.proxyPass);
+      } else if (!proxyJson) {
+        await clearProxyCredential(saved.id);
+      }
+    } catch (e) {
+      setErr(`会话已保存，但代理密码写入钥匙串失败：${String(e)}`);
+      return null;
     }
     return saved;
   };
@@ -366,6 +457,70 @@ export default function ConnectDialog({
                 autoComplete="new-password"
               />
             </label>
+          )}
+          {/* P6.1 代理（PLAN §3.9）：配置 JSON 落库，密码只进钥匙串 */}
+          <label className="span2 proxy-toggle">
+            <input
+              type="checkbox"
+              checked={form.proxyEnabled}
+              onChange={(e) => set("proxyEnabled", e.target.checked)}
+            />
+            使用代理（SOCKS5 / HTTP CONNECT）
+          </label>
+          {form.proxyEnabled && (
+            <>
+              <label>
+                代理类型
+                <select
+                  value={form.proxyKind}
+                  onChange={(e) =>
+                    set("proxyKind", e.target.value as "socks5" | "http")
+                  }
+                >
+                  <option value="socks5">SOCKS5</option>
+                  <option value="http">HTTP CONNECT</option>
+                </select>
+              </label>
+              <label>
+                代理端口
+                <input
+                  value={form.proxyPort}
+                  onChange={(e) => set("proxyPort", e.target.value)}
+                  inputMode="numeric"
+                  placeholder={form.proxyKind === "http" ? "3128" : "1080"}
+                />
+              </label>
+              <label className="span2">
+                代理主机<span className="req">*</span>
+                <input
+                  value={form.proxyHost}
+                  onChange={(e) => set("proxyHost", e.target.value)}
+                  placeholder="如 127.0.0.1（本地代理）或代理服务器地址"
+                />
+              </label>
+              <label>
+                代理用户名
+                <input
+                  value={form.proxyUser}
+                  onChange={(e) => set("proxyUser", e.target.value)}
+                  placeholder="（可空 = 无认证）"
+                />
+              </label>
+              <label>
+                代理密码
+                <input
+                  type="password"
+                  value={form.proxyPass}
+                  onChange={(e) => set("proxyPass", e.target.value)}
+                  placeholder={
+                    initial?.proxyJson
+                      ? "已存代理密码（留空保持不变）"
+                      : "只存系统钥匙串，不落库、不回显"
+                  }
+                  autoComplete="new-password"
+                />
+              </label>
+            </>
           )}
         </div>
         {err && <div className="form-err">{err}</div>}

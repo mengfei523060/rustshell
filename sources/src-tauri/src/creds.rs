@@ -52,6 +52,41 @@ pub fn clear_credential(session_id: &str) -> anyhow::Result<()> {
     }
 }
 
+// ---- P6.1 代理密码（PLAN §3.9「钥匙串同密码规则」）----
+// 约定：username = `{session_id}:proxy`（与 SSH 密码同 service，可区分条目）。
+
+fn proxy_entry(session_id: &str) -> anyhow::Result<Entry> {
+    entry(&format!("{session_id}:proxy"))
+}
+
+/// 写入代理密码（已存在则覆盖）。
+pub fn set_proxy_credential(session_id: &str, password: &str) -> anyhow::Result<()> {
+    if password.is_empty() {
+        anyhow::bail!("代理密码不能为空");
+    }
+    proxy_entry(session_id)?
+        .set_password(password)
+        .map_err(|e| anyhow::anyhow!("钥匙串写入失败：{e}"))
+}
+
+/// 读取代理密码；条目不存在返回 `Ok(None)`（无认证代理不算错误）。
+pub fn get_proxy_credential(session_id: &str) -> anyhow::Result<Option<String>> {
+    match proxy_entry(session_id)?.get_password() {
+        Ok(p) => Ok(Some(p)),
+        Err(Error::NoEntry) => Ok(None),
+        Err(e) => Err(anyhow::anyhow!("钥匙串读取失败：{e}")),
+    }
+}
+
+/// 删除代理密码。幂等（delete_session 级联清理用）。
+pub fn clear_proxy_credential(session_id: &str) -> anyhow::Result<()> {
+    match proxy_entry(session_id)?.delete_credential() {
+        Ok(()) => Ok(()),
+        Err(Error::NoEntry) => Ok(()),
+        Err(e) => Err(anyhow::anyhow!("钥匙串删除失败：{e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

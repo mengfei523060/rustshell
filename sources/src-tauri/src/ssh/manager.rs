@@ -28,6 +28,7 @@ use crate::ssh::client::{
     SshError, SshHandler,
 };
 use crate::ssh::events::{self, SessionEvent};
+use crate::ssh::proxy::ProxyConfig;
 use crate::ssh::term_bridge::{self, ChannelWriter, ControlMessage};
 use crate::sftp::DataConn;
 use crate::store::{AuthType, Session as DbSession};
@@ -84,6 +85,10 @@ pub struct TestTarget {
     pub port: u16,
     pub user: String,
     pub auth: Auth,
+    /// P6.1 代理（PLAN §3.9）：Some → 探测连接也经代理
+    pub proxy: Option<ProxyConfig>,
+    /// 代理密码（钥匙串；草稿探测可为 None）
+    pub proxy_password: Option<String>,
 }
 
 /// 终端任务控制句柄（open_shell 创建；disconnect/reconnect 消费）
@@ -273,6 +278,36 @@ impl SessionManager {
         }
     }
 
+    /// P6.1 组装代理参数（PLAN §3.9）：proxy_json 解析 + 钥匙串代理密码。
+    /// 返回 `None` = 无代理（直连）。草稿场景（无 session id）密码用 `draft_password`。
+    pub async fn assemble_proxy(
+        proxy_json: Option<&str>,
+        keyring_id: &str,
+        draft_password: Option<&str>,
+    ) -> Result<Option<(ProxyConfig, Option<String>)>, SshError> {
+        let json = match proxy_json.map(str::trim) {
+            Some(s) if !s.is_empty() => s,
+            _ => return Ok(None),
+        };
+        let cfg = ProxyConfig::parse(json).map_err(SshError::Other)?;
+        // 有用户名才查密码（无认证代理不碰钥匙串）
+        let password = if cfg.username.is_some() {
+            match draft_password {
+                Some(p) => Some(p.to_string()),
+                None => {
+                    let id = keyring_id.to_string();
+                    tokio::task::spawn_blocking(move || crate::creds::get_proxy_credential(&id))
+                        .await
+                        .map_err(|e| SshError::Other(format!("钥匙串任务失败：{e}")))?
+                        .map_err(|e| SshError::Other(format!("代理密码读取失败：{e}")))?
+                }
+            }
+        } else {
+            None
+        };
+        Ok(Some((cfg, password)))
+    }
+
     // ---- 连接生命周期 ----
 
     /// 建立终端连接（已保存会话）：`Connecting → Authenticated`；
@@ -281,12 +316,16 @@ impl SessionManager {
         let auth =
             Self::assemble_auth(&session.id, session.auth_type, session.key_path.as_deref(), None)
                 .await?;
+        // P6.1：会话级代理（proxy_json + 钥匙串代理密码）
+        let proxy =
+            Self::assemble_proxy(session.proxy_json.as_deref(), &session.id, None).await?;
         self.do_connect(
             session.id.clone(),
             &session.host,
             session.port as u16,
             &session.user_name,
             auth,
+            proxy,
         )
         .await
     }
@@ -389,6 +428,8 @@ impl SessionManager {
         let auth =
             Self::assemble_auth(&session.id, session.auth_type, session.key_path.as_deref(), None)
                 .await?;
+        let proxy =
+            Self::assemble_proxy(session.proxy_json.as_deref(), &session.id, None).await?;
         let params = ConnectParams {
             host: session.host.clone(),
             port: session.port as u16,
@@ -399,6 +440,8 @@ impl SessionManager {
             known_hosts_path: None,
             policy: HostKeyPolicy::AcceptNew,
             pending: None, // 数据连接不弹指纹确认框（终端连接负责首连确认）
+            proxy: proxy.as_ref().map(|(c, _)| c.clone()),
+            proxy_password: proxy.as_ref().and_then(|(_, p)| p.clone()),
         };
         let sess = client::connect(params).await?;
         let channel = sess
@@ -486,6 +529,8 @@ impl SessionManager {
             known_hosts_path: None,
             policy: HostKeyPolicy::AcceptNew,
             pending: Some(pending.clone()),
+            proxy: target.proxy.clone(),
+            proxy_password: target.proxy_password.clone(),
         };
         match client::connect(params).await {
             Ok(_session) => {
@@ -550,6 +595,7 @@ impl SessionManager {
         port: u16,
         user: &str,
         auth: Auth,
+        proxy: Option<(ProxyConfig, Option<String>)>,
     ) -> Result<(), SshError> {
         self.set_state(&session_id, ConnState::Connecting);
         self.emit_status(&session_id, "connecting");
@@ -564,6 +610,8 @@ impl SessionManager {
             known_hosts_path: None, // 默认 ~/.ssh/known_hosts
             policy: HostKeyPolicy::AcceptNew,
             pending: Some(pending.clone()),
+            proxy: proxy.as_ref().map(|(c, _)| c.clone()),
+            proxy_password: proxy.as_ref().and_then(|(_, p)| p.clone()),
         };
         match client::connect(params).await {
             Ok(session) => {

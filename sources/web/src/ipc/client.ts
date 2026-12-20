@@ -73,6 +73,13 @@ export const clearCredential = (sessionId: string) =>
 export const hasCredential = (sessionId: string) =>
   invoke<boolean>("has_credential", { sessionId });
 
+// ---- P6.1 代理凭据（PLAN §3.9：密码入钥匙串 `{id}:proxy`，不回传前端）----
+
+export const setProxyCredential = (sessionId: string, password: string) =>
+  invoke<void>("set_proxy_credential", { sessionId, password });
+export const clearProxyCredential = (sessionId: string) =>
+  invoke<void>("clear_proxy_credential", { sessionId });
+
 // ---- P1.5 终端 ----
 // 输入主路径是 `rustshell://stdin/<id>` 事件（见 lib/bridge.ts）；
 // term_write 为兜底。term_open 幂等（已连接只补订阅）。
@@ -133,6 +140,10 @@ export interface TestDraft {
   keyPath?: string | null;
   /** 一次性密码（向导「测试」按钮）：不落盘、不回显 */
   password?: string | null;
+  /** P6.1 代理配置 JSON（草稿探测用；已保存会话后端从 DB 读） */
+  proxyJson?: string | null;
+  /** 代理密码（草稿探测一次性传入；已保存会话后端从钥匙串读） */
+  proxyPassword?: string | null;
 }
 
 export const testConnection = (draft: TestDraft) =>

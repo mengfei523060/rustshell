@@ -305,6 +305,10 @@ pub struct ConnectParams {
     pub policy: HostKeyPolicy,
     /// AcceptNew 暂存通道（manager 持有；收到 UnknownNew 后从中取回密钥）
     pub pending: Option<PendingHostKeySink>,
+    /// P6.1 会话级代理（PLAN §3.9）：Some → 经代理建链（SOCKS5/HTTP CONNECT）
+    pub proxy: Option<super::proxy::ProxyConfig>,
+    /// 代理密码（钥匙串 `{session_id}:proxy` 条目；绝不回前端）
+    pub proxy_password: Option<String>,
 }
 
 /// 建立 SSH 连接：TCP → KEX → 主机密钥校验 → 认证。
@@ -332,7 +336,18 @@ pub async fn connect(params: ConnectParams) -> Result<Session, SshError> {
     };
     let host = params.host.clone();
     let port = params.port;
-    let mut handle = client::connect(config, (host.as_str(), port), handler).await?;
+    // P6.1：有代理 → 先经代理建 TCP 流（SOCKS5/HTTP CONNECT），再交给 russh；
+    // 无代理 → 直连（原路径）。
+    let mut handle = match &params.proxy {
+        Some(px) => {
+            let stream =
+                super::proxy::establish_stream(px, params.proxy_password.as_deref(), &host, port)
+                    .await?;
+            tracing::info!(host, port, proxy = %px.host, "经代理建链，开始 KEX");
+            client::connect_stream(config, stream, handler).await?
+        }
+        None => client::connect(config, (host.as_str(), port), handler).await?,
+    };
     tracing::info!(host, port, "KEX 完成，开始认证");
 
     let result = match &params.auth {
