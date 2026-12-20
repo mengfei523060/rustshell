@@ -1,0 +1,310 @@
+// 文件面板（P2.2，PLAN §2.5/§5）：路径面包屑 + 目录表格 + 排序 + 右键菜单
+// （重命名/删除）+ 新建文件夹。数据连接由 stores/files.bind 建立（懒）。
+// P2.3 上传/下载、P2.4 目录缓存、P2.5 OSC 7 联动在此组件上追加。
+import { useEffect, useMemo, useRef, useState } from "react";
+import { connStateText, type FileEntry } from "../../ipc/client";
+import {
+  sortEntries,
+  useFiles,
+  type SortKey,
+} from "../../stores/files";
+
+/** 权限位 → rwxrwxrwx 字符串（低 9 位）。 */
+export function formatPerms(p: number | null): string {
+  if (p === null) return "—";
+  const bits = "rwxrwxrwx";
+  let out = "";
+  for (let i = 0; i < 9; i++) {
+    out += p & (1 << (8 - i)) ? bits[i] : "-";
+  }
+  return out;
+}
+
+/** 字节数 → 人类可读（1024 进制；<1024 显示 B）。 */
+export function formatSize(size: number | null, isDir: boolean): string {
+  if (isDir) return "—";
+  if (size === null) return "—";
+  if (size < 1024) return `${size} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = size / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+}
+
+/** Unix 秒 → 本地时间字符串（null 显示 —）。 */
+export function formatTime(ts: number | null): string {
+  if (ts === null || ts <= 0) return "—";
+  const d = new Date(ts * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(
+    d.getHours(),
+  )}:${pad(d.getMinutes())}`;
+}
+
+interface CtxMenu {
+  x: number;
+  y: number;
+  entry: FileEntry;
+}
+
+export default function FileBrowser() {
+  const cwd = useFiles((s) => s.cwd);
+  const entries = useFiles((s) => s.entries);
+  const loading = useFiles((s) => s.loading);
+  const error = useFiles((s) => s.error);
+  const sortKey = useFiles((s) => s.sortKey);
+  const sortAsc = useFiles((s) => s.sortAsc);
+  const dataConn = useFiles((s) => s.dataConn);
+  const history = useFiles((s) => s.history);
+  const {
+    loadDir,
+    up,
+    refresh,
+    mkdir,
+    remove,
+    rename,
+    setSort,
+  } = useFiles();
+
+  const [newName, setNewName] = useState("");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [ctx, setCtx] = useState<CtxMenu | null>(null);
+  const renameInput = useRef<HTMLInputElement>(null);
+
+  const sorted = useMemo(
+    () => sortEntries(entries, sortKey, sortAsc),
+    [entries, sortKey, sortAsc],
+  );
+
+  // 右键菜单：点击任意处关闭
+  useEffect(() => {
+    if (!ctx) return;
+    const close = () => setCtx(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [ctx]);
+
+  // 内联重命名：进入编辑时聚焦
+  useEffect(() => {
+    if (renaming !== null) renameInput.current?.focus();
+  }, [renaming]);
+
+  const crumbs = useMemo(() => {
+    if (!cwd) return [] as { name: string; path: string }[];
+    const parts = cwd.split("/").filter(Boolean);
+    const out: { name: string; path: string }[] = [];
+    let acc = "";
+    for (const p of parts) {
+      acc += `/${p}`;
+      out.push({ name: p, path: acc });
+    }
+    return out;
+  }, [cwd]);
+
+  const canUp = history.length > 1;
+
+  const submitNew = () => {
+    const name = newName.trim();
+    if (!name) return;
+    setNewName("");
+    void mkdir(name);
+  };
+
+  const commitRename = (entry: FileEntry) => {
+    const value = renameValue.trim();
+    setRenaming(null);
+    if (value && value !== entry.name) void rename(entry, value);
+  };
+
+  return (
+    <div className="file-pane">
+      <div className="file-toolbar">
+        <button
+          className="tool-btn"
+          disabled={!canUp || loading}
+          title="上级目录"
+          onClick={() => void up()}
+        >
+          ↑
+        </button>
+        <nav className="crumbs" title={cwd ?? ""}>
+          <span
+            className="crumb"
+            onClick={() => cwd && void loadDir("/")}
+            role="link"
+          >
+            /
+          </span>
+          {crumbs.map((c) => (
+            <span key={c.path} className="crumb">
+              <span className="crumb-sep">/</span>
+              <span
+                className="crumb-item"
+                role="link"
+                onClick={() => void loadDir(c.path)}
+              >
+                {c.name}
+              </span>
+            </span>
+          ))}
+        </nav>
+        <span className="grow" />
+        {dataConn && dataConn !== "Ready" && (
+          <span className="file-conn">数据连接：{connStateText(dataConn)}</span>
+        )}
+        <input
+          className="file-new"
+          placeholder="新建文件夹…"
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") submitNew();
+            if (e.key === "Escape") setNewName("");
+          }}
+        />
+        <button className="tool-btn" disabled={loading} onClick={submitNew}>
+          新建
+        </button>
+        <button className="tool-btn" disabled={loading} onClick={() => void refresh()} title="刷新">
+          ⟳
+        </button>
+      </div>
+
+      {error && <div className="file-error">{error}</div>}
+
+      <div className="file-table-wrap">
+        <table className="file-table">
+          <thead>
+            <tr>
+              <SortHeader
+                label="名称"
+                k="name"
+                sortKey={sortKey}
+                sortAsc={sortAsc}
+                onSort={setSort}
+              />
+              <SortHeader
+                label="大小"
+                k="size"
+                sortKey={sortKey}
+                sortAsc={sortAsc}
+                onSort={setSort}
+              />
+              <th>权限</th>
+              <SortHeader
+                label="修改时间"
+                k="modified"
+                sortKey={sortKey}
+                sortAsc={sortAsc}
+                onSort={setSort}
+              />
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((e) => (
+              <tr
+                key={e.path}
+                className={e.isDir ? "is-dir" : ""}
+                onDoubleClick={() => {
+                  if (e.isDir) void loadDir(e.path);
+                }}
+                onContextMenu={(ev) => {
+                  ev.preventDefault();
+                  setCtx({ x: ev.clientX, y: ev.clientY, entry: e });
+                }}
+              >
+                <td className="cell-name">
+                  <span className="file-icon">{e.isDir ? "📁" : "📄"}</span>
+                  {renaming === e.path ? (
+                    <input
+                      ref={renameInput}
+                      className="rename-input"
+                      value={renameValue}
+                      onChange={(ev) => setRenameValue(ev.target.value)}
+                      onBlur={() => commitRename(e)}
+                      onKeyDown={(ev) => {
+                        if (ev.key === "Enter") commitRename(e);
+                        if (ev.key === "Escape") setRenaming(null);
+                      }}
+                      onClick={(ev) => ev.stopPropagation()}
+                    />
+                  ) : (
+                    e.name
+                  )}
+                </td>
+                <td>{formatSize(e.size, e.isDir)}</td>
+                <td className="cell-perms">{formatPerms(e.permissions)}</td>
+                <td>{formatTime(e.modified)}</td>
+              </tr>
+            ))}
+            {sorted.length === 0 && !loading && (
+              <tr>
+                <td colSpan={4} className="file-empty">
+                  {cwd === null ? "连接中…" : "（空目录）"}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {ctx && (
+        <div
+          className="ctx-menu"
+          style={{ left: ctx.x, top: ctx.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            onClick={() => {
+              setRenaming(ctx.entry.path);
+              setRenameValue(ctx.entry.name);
+              setCtx(null);
+            }}
+          >
+            重命名
+          </div>
+          <div
+            className="ctx-danger"
+            onClick={() => {
+              void remove(ctx.entry);
+              setCtx(null);
+            }}
+          >
+            删除
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SortHeader({
+  label,
+  k,
+  sortKey,
+  sortAsc,
+  onSort,
+}: {
+  label: string;
+  k: SortKey;
+  sortKey: SortKey;
+  sortAsc: boolean;
+  onSort: (k: SortKey) => void;
+}) {
+  const active = sortKey === k;
+  return (
+    <th
+      className={active ? "sort-active" : ""}
+      onClick={() => onSort(k)}
+      title="点击排序"
+    >
+      {label}
+      {active ? (sortAsc ? " ▲" : " ▼") : ""}
+    </th>
+  );
+}

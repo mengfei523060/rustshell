@@ -152,4 +152,13 @@
   - 教训：MutexGuard 跨 await 再次踩坑（`close_sftp` future 非 Send）——与 P1.5 disconnect 同款，先绑定再 await
   - ⏳ 待办：真实服务器端到端（数据连接与终端并存、独立关闭）待 B1；P2.2 文件列表操作命令未开始
 
-- ⬜ 2.2–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.2–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **2.2 文件操作（列目录/增删改/重命名）**（13:00–13:02，代码完成；端到端待 B1）
+  - `src-tauri/src/sftp/ops.rs`（新增）：`FileEntry{name,path,is_dir,is_symlink,size,permissions,modified}`（serde camelCase，单测锁定 JSON 契约）；`sftp_err`（russh_sftp Error→SshError::Other「SFTP 错误：…」）；`list`（read_dir 一次性收集；目录缓存/分页留 P2.4）/`cwd`（canonicalize "." 主目录）/`stat`（symlink_metadata 不解析链接）/`mkdir`/`remove`（is_dir→remove_dir 否则 remove_file）/`rename`
+  - `src-tauri/src/ssh/manager.rs`：`DataConn.sftp` 改 `Arc<SftpSession>` + `sftp_session()` 访问器（ops 全部 &self，Arc 供多命令共享）
+  - `src-tauri/src/ipc/sftp.rs`：新增 6 命令 `sftp_list`/`sftp_cwd`/`sftp_stat`/`sftp_mkdir`/`sftp_remove(id,path,isDir)`/`sftp_rename(id,from,to)`；私有 `require_sftp`（未建连→`[OTHER] 数据连接未建立，请先打开文件面板`）；lib.rs 注册
+  - 教训：russh-sftp 默认 feature 下 `SftpString=String` 别名（to_string_lossy 不存在）——启用 `raw-string` feature 得 Vec<u8> 包装（保留非 UTF-8 文件名，比改代码正确）
+  - 前端：`stores/files.ts`（zustand：sessionId/open/cwd/history 目录栈/entries/loading/error/sortKey/sortAsc/dataConn；bind 懒建连+载主目录；loadDir 同栈顶不压栈=刷新；up 截栈后载入；纯函数 joinPath/parentPath/sortEntries 目录优先+numeric localeCompare+null 排尾）；`components/files/FileBrowser.tsx`（面包屑/上级/新建文件夹/刷新/数据连接状态 chip；表格 名称/大小/权限/修改时间，表头点击排序；双击进目录；右键菜单 重命名/删除（confirm）；内联重命名 Enter/Esc）；`ipc/client.ts` P2 段（sftp 7 命令包装 + FileEntry + connStateText）；`App.tsx` 底部 `.file-pane` 集成 + tabbar「文件」切换按钮 + activeId 变化自动 bind；styles.css P2.2 段
+  - ✅ `cargo check` 通过；`tsc --noEmit` + `vite build` 通过（511 KB js / gzip 143 KB）；`cargo test` 40/40
+  - ⏳ 待办：真实服务器端到端（列目录/增删改/重命名/非 UTF-8 文件名）待 B1；上传/下载 P2.3；目录缓存 P2.4；OSC 7 cwd 联动 P2.5
+
+- ⬜ 2.3–2.8 / P3–P6 未开始。步骤清单见 PLAN.md §5（P2 2.3–2.8、P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。

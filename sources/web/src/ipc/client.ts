@@ -99,6 +99,14 @@ export type ConnState =
   | { Error: { message: string } }
   | { Reconnecting: { attempt: number } };
 
+/** ConnState → 用户可见文本（serde camelCase 对象变体展开）。 */
+export function connStateText(c: ConnState): string {
+  if (typeof c === "string") return c;
+  if ("Error" in c) return `Error: ${c.Error.message}`;
+  if ("Reconnecting" in c) return `Reconnecting(${c.Reconnecting.attempt})`;
+  return String(c);
+}
+
 /** 与后端 HostKeyInfo 对应 */
 export interface HostKeyInfo {
   known: boolean;
@@ -143,3 +151,38 @@ export const rejectHostKey = (host: string, port: number) =>
   invoke<void>("reject_host_key", { host, port });
 export const pendingHostKey = (host: string, port: number) =>
   invoke<HostKeyInfo | null>("pending_host_key", { host, port });
+
+// ---- P2.1/P2.2 SFTP（数据连接 + 文件操作）----
+// 数据连接懒建立：文件面板打开时先 sftpOpen；操作命令要求已建立。
+// 数据连接状态事件名 rustshell://data/<id>（lib/bridge.ts listenData）。
+
+export const sftpOpen = (id: string) => invoke<ConnState>("sftp_open", { id });
+export const sftpState = (id: string) =>
+  invoke<ConnState>("sftp_state", { id });
+export const sftpClose = (id: string) => invoke<void>("sftp_close", { id });
+
+/** 与后端 sftp::ops::FileEntry 对应 */
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  size: number | null;
+  /** Unix 权限位（rwxrwxrwx） */
+  permissions: number | null;
+  /** 修改时间（Unix 秒） */
+  modified: number | null;
+}
+
+export const sftpList = (id: string, path: string) =>
+  invoke<FileEntry[]>("sftp_list", { id, path });
+/** 用户主目录绝对路径（FileBrowser 初始目录） */
+export const sftpCwd = (id: string) => invoke<string>("sftp_cwd", { id });
+export const sftpStat = (id: string, path: string) =>
+  invoke<FileEntry>("sftp_stat", { id, path });
+export const sftpMkdir = (id: string, path: string) =>
+  invoke<void>("sftp_mkdir", { id, path });
+export const sftpRemove = (id: string, path: string, isDir: boolean) =>
+  invoke<void>("sftp_remove", { id, path, isDir });
+export const sftpRename = (id: string, from: string, to: string) =>
+  invoke<void>("sftp_rename", { id, from, to });

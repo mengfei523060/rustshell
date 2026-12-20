@@ -19,8 +19,11 @@ use crate::ssh::client::SshHandler;
 /// `SftpSession` 内部持有 channel 的 AsyncRead/Write 流，channel 随
 /// 会话事件循环存活。关闭顺序：先 drop `sftp`（关 SFTP 子系统通道），
 /// 再 drop `handle`（优雅断开连接）。
+///
+/// `sftp` 以 `Arc` 共享：IPC 层取克隆句柄执行文件操作（并发安全，
+/// 方法均为 `&self`），close 时 drop 克隆不影响在途操作。
 pub struct DataConn {
-    pub sftp: SftpSession,
+    pub sftp: std::sync::Arc<SftpSession>,
     pub handle: Handle<SshHandler>,
 }
 

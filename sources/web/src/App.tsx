@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { appInfo, type AppInfo } from "./ipc/client";
 import SessionTree from "./components/session/SessionTree";
 import TerminalView from "./components/terminal/TerminalView";
+import FileBrowser from "./components/files/FileBrowser";
 import { useSessions } from "./stores/sessions";
 import { useTerminals } from "./stores/terminals";
+import { useFiles } from "./stores/files";
 import { STATUS_TEXT } from "./lib/bridge";
 import "./styles.css";
 
@@ -18,12 +20,20 @@ export default function App() {
   const setActive = useTerminals((s) => s.setActive);
   const closeTab = useTerminals((s) => s.closeTab);
   const active = tabs.find((t) => t.sessionId === activeId) ?? null;
+  const filesOpen = useFiles((s) => s.open);
+  const setFilesOpen = useFiles((s) => s.setOpen);
+  const bindFiles = useFiles((s) => s.bind);
 
   useEffect(() => {
     appInfo()
       .then(setInfo)
       .catch((e) => setError(String(e)));
   }, []);
+
+  // 文件面板绑定当前激活会话（P2.2 懒数据连接；无激活会话则解绑）
+  useEffect(() => {
+    void bindFiles(activeId);
+  }, [activeId, bindFiles]);
 
   return (
     <div className="app">
@@ -58,6 +68,16 @@ export default function App() {
               </button>
             </span>
           ))}
+          <span className="grow" />
+          <button
+            className={`tool-btn file-toggle${filesOpen ? " active" : ""}`}
+            disabled={!active}
+            title="切换文件面板（SFTP）"
+            aria-pressed={filesOpen}
+            onClick={() => setFilesOpen(!filesOpen)}
+          >
+            文件
+          </button>
         </nav>
         <section className={`workspace${tabs.length > 0 ? " workspace-term" : ""}`}>
           {tabs.length > 0 ? (
@@ -89,6 +109,7 @@ export default function App() {
             </>
           )}
         </section>
+        {filesOpen && active && <FileBrowser />}
       </div>
       <footer className="statusbar">
         <span>
@@ -103,7 +124,7 @@ export default function App() {
           </span>
         )}
         {(storeError || error) && <span className="status-err">存储/IPC 异常</span>}
-        <span>P1.6 · PLAN v1.1</span>
+        <span>P2.2 · PLAN v1.1</span>
       </footer>
     </div>
   );

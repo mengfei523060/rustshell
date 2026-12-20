@@ -1,8 +1,9 @@
-//! IPC 命令：SFTP 数据连接（P2.1，PLAN §2.1/§2.5）。
+//! IPC 命令：SFTP 数据连接与文件操作（P2.1/P2.2，PLAN §2.1/§2.5）。
 //!
 //! 数据连接懒建立：首次文件管理/监控请求时 `sftp_open` 建第二条 SSH
 //! 连接并打开 sftp 子系统；状态独立展示（`rustshell://data/<id>` 事件）。
-//! P2.2 起追加 sftp_list / stat / mkdir / remove / rename 等操作命令。
+//! 操作命令（sftp_list/stat/mkdir/remove/rename）要求数据连接已建立
+//! （未建立 → 错误提示先 sftp_open）。
 
 use crate::ssh::manager::{ConnState, SessionManager};
 use crate::store::Db;
@@ -10,6 +11,15 @@ use tauri::State;
 
 fn err(e: anyhow::Error) -> String {
     format!("{e:#}")
+}
+
+/// 取数据连接句柄；未建立时给出可操作的错误提示。
+fn require_sftp(
+    mgr: &SessionManager,
+    id: &str,
+) -> Result<std::sync::Arc<russh_sftp::client::SftpSession>, String> {
+    mgr.sftp_session(id)
+        .ok_or_else(|| format!("[OTHER] 数据连接未建立，请先打开文件面板（会话 {id}）"))
 }
 
 /// 建立（或复用）数据连接。返回当前数据连接状态。
@@ -39,4 +49,80 @@ pub async fn sftp_state(mgr: State<'_, SessionManager>, id: String) -> Result<Co
 pub async fn sftp_close(mgr: State<'_, SessionManager>, id: String) -> Result<(), String> {
     mgr.close_sftp(&id).await;
     Ok(())
+}
+
+/// 列目录（P2.2）：返回 FileEntry 数组（name/path/isDir/size/permissions/modified）。
+#[tauri::command]
+pub async fn sftp_list(
+    mgr: State<'_, SessionManager>,
+    id: String,
+    path: String,
+) -> Result<Vec<crate::sftp::ops::FileEntry>, String> {
+    let sftp = require_sftp(&mgr, &id)?;
+    crate::sftp::ops::list(&sftp, &path)
+        .await
+        .map_err(|e| e.frontend_message())
+}
+
+/// 用户主目录绝对路径（P2.2：FileBrowser 初始目录）。
+#[tauri::command]
+pub async fn sftp_cwd(mgr: State<'_, SessionManager>, id: String) -> Result<String, String> {
+    let sftp = require_sftp(&mgr, &id)?;
+    crate::sftp::ops::cwd(&sftp)
+        .await
+        .map_err(|e| e.frontend_message())
+}
+
+/// 单条目 stat（P2.2）。
+#[tauri::command]
+pub async fn sftp_stat(
+    mgr: State<'_, SessionManager>,
+    id: String,
+    path: String,
+) -> Result<crate::sftp::ops::FileEntry, String> {
+    let sftp = require_sftp(&mgr, &id)?;
+    crate::sftp::ops::stat(&sftp, &path)
+        .await
+        .map_err(|e| e.frontend_message())
+}
+
+/// 创建目录（P2.2）。
+#[tauri::command]
+pub async fn sftp_mkdir(
+    mgr: State<'_, SessionManager>,
+    id: String,
+    path: String,
+) -> Result<(), String> {
+    let sftp = require_sftp(&mgr, &id)?;
+    crate::sftp::ops::mkdir(&sftp, &path)
+        .await
+        .map_err(|e| e.frontend_message())
+}
+
+/// 删除文件/目录（P2.2）。
+#[tauri::command]
+pub async fn sftp_remove(
+    mgr: State<'_, SessionManager>,
+    id: String,
+    path: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    let sftp = require_sftp(&mgr, &id)?;
+    crate::sftp::ops::remove(&sftp, &path, is_dir)
+        .await
+        .map_err(|e| e.frontend_message())
+}
+
+/// 重命名/移动（P2.2）。
+#[tauri::command]
+pub async fn sftp_rename(
+    mgr: State<'_, SessionManager>,
+    id: String,
+    from: String,
+    to: String,
+) -> Result<(), String> {
+    let sftp = require_sftp(&mgr, &id)?;
+    crate::sftp::ops::rename(&sftp, &from, &to)
+        .await
+        .map_err(|e| e.frontend_message())
 }

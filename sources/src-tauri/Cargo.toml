@@ -34,7 +34,7 @@ keyring = { version = "3.6", features = ["apple-native", "windows-native", "linu
 # SSH 协议实现（P1.4+）。默认 feature 已含 ed25519（russh 强制 ssh-key/ed25519）、
 # RSA、ECDSA、AES-GCM/CTR/CBC、curve25519/mlkem kex、aws-lc-rs 加密后端（P0.6 spike 同配置）。
 russh = "0.66"
-russh-sftp = "4.0"
+russh-sftp = { version = "4.0", features = ["raw-string"] }
 
 [profile.release]
 panic = "abort"

@@ -334,6 +334,16 @@ impl SessionManager {
         self.data_conns.lock().unwrap().contains_key(session_id)
     }
 
+    /// 取数据连接的 SFTP 会话句柄（Arc 克隆；IPC 层执行文件操作用）。
+    /// 未建立/已关闭 → None（调用方提示先 `open_sftp`）。
+    pub fn sftp_session(&self, session_id: &str) -> Option<std::sync::Arc<russh_sftp::client::SftpSession>> {
+        self.data_conns
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|c| c.sftp.clone())
+    }
+
     /// 懒建立数据连接（§2.1）：已就绪则直接复用；否则新建第二条 SSH
     /// 连接并打开 SFTP 子系统。失败 → `Error{message}`（可重试）。
     pub async fn open_sftp(&self, session: &DbSession) -> Result<(), SshError> {
@@ -403,7 +413,7 @@ impl SessionManager {
             .map_err(|e| SshError::Other(format!("SFTP 会话初始化失败：{e}")))?;
         tracing::info!(host = %session.host, "数据连接（SFTP）已建立");
         Ok(DataConn {
-            sftp,
+            sftp: std::sync::Arc::new(sftp),
             handle: sess.handle,
         })
     }
