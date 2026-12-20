@@ -375,3 +375,17 @@
   - `errors.ts` TABLE 增三码可操作 hint（VM 开机/网段互通、sshd 端口防火墙、网络质量）
   - `manager.rs connect()`：开始/成功/失败全量 tracing（host/port/code/error）
   - 单测 ⑦ 锁定新码；cargo test 142/142；vite build 通过；.app 后台重建中（bash-88167de09c55484b）
+
+### 排障续：error 65 复现定性为 macOS「本地网络」权限（TCC），ad-hoc 签名后放行即通（17:53）
+
+- 用户重试仍 65（17:50:13/17:51:09 日志两条 `CONNECT_NO_ROUTE`），而同分钟 shell 侧 ping/nc 通、防火墙 disabled、无 LuLu/LittleSnitch → **per-app 网络限制**：未签名二进制无身份，拿不到「本地网络」授权弹窗，系统直接 EHOSTUNREACH；终端继承宿主（Terminal）权限所以 shell 侧全通。
+- 处置：`codesign --force --deep --sign - RustShell.app`（ad-hoc，Identifier=com.rustshell.desktop）+ 重启 → 17:53:05 日志「SSH 认证成功 / 连接建立 / SFTP 数据连接」三连，**连通确认**。
+- 注意：ad-hoc 权限按二进制 cdhash 记录——**每次重建 .app 可能需重新授权**；正式签名+公证（6.6，待 Developer ID 证书）才一劳永逸。
+- 踩坑：bundle 二进制名小写 `rustshell`，`pkill -f …/MacOS/RustShell` 杀不掉旧实例，须 `pkill -x rustshell`。
+
+### 问题排障：「文件功能跟随没有作用」→ 远端 OSC 7 钩子默认未安装（17:56，commit 078542b）
+
+- 链路核查：跟随依赖远端 shell 发 OSC 7（`PROMPT_COMMAND`/precmd 钩子）→ 前端 `registerOscHandler(7)` → `followCwd` → 面板跳转；**钩子默认不安装**，集成对话框状态「未安装（探测到 bash · /home/dream2/.bashrc）」→ 远端从不发 OSC 7，跟随必然无效（非跟随逻辑缺陷）。
+- 即时处置：对话框点「安装钩子」→「已安装：bash · /home/dream2/.bashrc」；**已打开的 shell 仍需 `source ~/.bashrc`（或新标签/重连）才生效**（旧二进制无自动 source）。
+- 代码修复（078542b）：`ipc/integration.rs` 安装成功后自动 `mgr.push_stdin(source <rc>\n)`——当前终端立即生效，终端未开则下次启动 shell 生效；对话框提示文案同步更新。cargo test 142/142、vite build 通过、.app 重建中。
+- 附带观察：`FileBrowser.tsx:377` 面板路径头在 `cwd === null` 时显示「连接中…」——已连接但钩子未装/未 source 时文案误导（待后续优化为显示 SFTP 当前目录）。
