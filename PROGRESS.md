@@ -28,7 +28,7 @@
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
 | P5 编辑器与传输完善 | ✅ 完成 | 4/4（5.1–5.4 全部完成） |
-| P6 打磨与发布 | 🚧 进行中 | 4/9（6.1 代理、6.2 主题、6.3 设置中心、6.8 日志完成；语言 zh/en 延后） |
+| P6 打磨与发布 | 🚧 进行中 | 6/9（6.1 代理、6.2 主题、6.3 设置中心、6.8 日志、6.9 文档 + 兼容模式开关完成；语言 zh/en 延后） |
 
 ## 阻塞与风险
 
@@ -196,7 +196,7 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 已完成（5.1–5.4）、P6 进行中（6.1/6.2/6.3 完成）。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 已完成（5.1–5.4）、P6 进行中（6.1/6.2/6.3/6.8/6.9 + 兼容模式开关完成）。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -326,4 +326,13 @@
   - lib.rs：注册两命令 + **panic hook 崩溃兜底**（payload+location 写 stderr 与 `tracing::error!`，不改变默认 panic 行为）
   - 前端：`client.ts` `logDir`/`exportLogs`；`SettingsPanel` 日志区（目录展示 + 导出按钮，`@tauri-apps/plugin-dialog` `save` 选路径，取消静默）；`styles.css` `.log-dir`/`.log-msg`
   - 日志本体沿用 P0 步 0.3：`tracing_appender::rolling::daily`（`app_log_dir`，探针验证可写性，失败回退 stderr）；`dialog:default` 权限已含 save，无需改 capabilities
-- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.5 打包完善（DMG 需沙箱外 hdiutil 权限，.app 已手动构建至根目录）、6.6 签名（需证书）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、6.9 文档（README/用户手册/FAQ）、端到端实测（B1）
+- ✅ **6.9 文档**（16:23–16:27，commit cb297a2 + b4346d1；cargo test 142/142、tsc + vite build 通过）
+  - `README.md` 重写：状态表（P0–P5 完成、P6 进行中）、功能清单、快速开始（`npm install` + `cargo tauri dev` / `build_app.sh`）、项目结构、文档链接
+  - `docs/USER_GUIDE.md`：8 章——连接管理（向导/认证三式/代理/会话树操作）、SSH 终端（多标签/分屏/目录跟随/补全三源/模板 `{占位符}` 规则含 `$` 保护与字面替换）、SFTP（双面板/打包传输/断点续传/搜索替换/目录缓存）、传输队列、远程编辑器、监控诊断（agentless/首样本基线/ping/traceroute）、外观与设置、数据与日志位置
+  - `docs/FAQ.md`：10 条——老服务器兼容模式、代理配置、指纹确认、Gatekeeper、钥匙串安全、日志导出、监控原理、大文件传输、跨平台说明、数据备份与迁移
+- ✅ **兼容模式会话级开关**（PLAN §299 风险缓解；commit b4346d1；cargo test 142/142、tsc + vite build 通过）
+  - 背景：`client.rs build_config(insecure_compat)` 早已实现遗留算法追加（DH_G14_SHA1/DH_G1_SHA1/DH_GEX_SHA1 前置 + ssh-rsa/CBC/SHA1 MAC/DSA），但 `ConnectParams.insecure_compat` 三处硬编码 false（UI/DB 未接线）
+  - v3 迁移：`ALTER TABLE sessions ADD COLUMN insecure_compat INTEGER NOT NULL DEFAULT 0`（老会话自动 false）
+  - 全链路：`dao::Session/SessionInput += insecure_compat`（COLS/INSERT ?10/UPDATE ?10）→ `ipc::SessionDraft/TestDraft` → `manager.rs` `do_connect` 签名加参 + `connect`/`do_open_sftp`/`test` 三路传参（终端/SFTP 数据连接/探测同一开关）→ 前端 `Session/SessionDraft/TestDraft` 类型 + `ConnectDialog` FormState/emptyForm/fromSession/testDraft/persist + 「兼容模式」复选框
+  - ⏳ 真实老服务器协商实测待 B1（CentOS 7 时代）
+- 待办（P6 剩余）：6.4 端口转发 GUI（PLAN §590 标注 v0.1 延后）、6.5 打包完善（DMG 需沙箱外 hdiutil 权限，.app 已手动构建至根目录）、6.6 签名（需证书）、6.7 自动更新（PLAN §587 标注延后 v0.1 后）、端到端实测（B1）
