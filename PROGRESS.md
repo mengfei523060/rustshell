@@ -213,7 +213,7 @@
   - 判据：32KiB vs scp 差距 1.49× **< 2×** → 无需并行多通道分片（PLAN §344）
   - 免费优化已实施：`transfer.rs` CHUNK 32→256KiB（114.03 MB/s 反超 scp；内存代价 256KB×并发≤10 可忽略；取消粒度仍由 EMIT_INTERVAL 100ms + cancel 轮询保证）——commit 537de0d，cargo test 142/142
   - e2e 新增 `RUSTSHELL_E2E_BENCH=1` 门控 `bench_sftp_1g_download`（256KiB 与产品同步）；基准后服务器 /tmp（tmpfs 61G）与本地 1GB 测试文件均已清理
-  - ⚠️ scp 基线说明：OpenSSH 9+ 的 scp 默认走 SFTP 协议（`-O` 才是遗留 SCP 协议），故本对比为「russh-sftp vs 系统 SFTP 客户端」。P5 已完成（5.1–5.4）、P6 代码完成（6.1/6.2/6.3/6.5/6.8/6.9 + 兼容模式开关；6.4/6.7 PLAN 延后、6.6 需证书）。步骤清单见 PLAN.md §5；每步开工时在此追加记录。
+  - ⚠️ scp 基线说明：OpenSSH 9+ 的 scp 默认走 SFTP 协议（`-O` 才是遗留 SCP 协议），故本对比为「russh-sftp vs 系统 SFTP 客户端」。P5 已完成（5.1–5.4）、P6 代码完成（6.1/6.2/6.3/6.5/6.8/6.9/6.10 + 兼容模式开关；6.4/6.7 PLAN 延后、6.6 需证书）。步骤清单见 PLAN.md §5；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -390,3 +390,15 @@
 - 代码修复（078542b）：`ipc/integration.rs` 安装成功后自动 `mgr.push_stdin(source <rc>\n)`——当前终端立即生效，终端未开则下次启动 shell 生效；对话框提示文案同步更新。cargo test 142/142、vite build 通过、.app 重建中。
 - 附带修复（8002b16）：状态栏/页脚永停「连接中…」——`ready` 状态事件在 term_open 期间发射、前端 listener 注册晚错过它；新增 `session_state` IPC（ConnState→connecting/ready/error/closed 映射），TerminalView 注册 listener 后补拉一次。FileBrowser 空目录文案区分「连接中…」与「（空目录 · 终端未上报路径）」。
 - 附带观察：`FileBrowser.tsx:377` 面板路径头在 `cwd === null` 时显示「连接中…」——已连接但钩子未装/未 source 时文案误导（待后续优化为显示 SFTP 当前目录）。
+
+### P6.10 侧栏服务器状态卡（仿 FinalShell 左栏顶部监控区，18:34，commit f66385c）
+
+- 用户要求（附 FinalShell 截图）：「监控状态放到左侧栏上部，类似图上这样」。
+- 新增 `sources/web/src/components/monitor/ServerStatusCard.tsx`，置于侧栏「会话」标题上方：
+  - 头部：主机（点击复制，clipboard 失败回退 execCommand）+ 端口 + 用户名；次行 Up 时长（天/小时/分）+ ping RTT（超时/— 区分）
+  - 指标行：CPU% + 迷你曲线；MEM% + 已用/总量 + 阈值着色进度条（<60 ok/<85 warn/其余 err）+ 曲线；Swap%（有交换分区才显示）；NET ↓/↑ 速率 + 首网卡名 + rx 曲线；盘 可用/总量 + 百分比 + 曲线；load 1/5/15 + 进程数
+  - 迷你曲线 = 内联 SVG polyline（60 点尾窗、null 跳过、峰值归一），**零第三方依赖**（不引 echarts 进侧栏）
+  - 数据源 = monitor store 镜像最新采样点（与 MonitorPanel 同源）+ ping store RTT；`monitor.sessionId !== activeId` 时显示「监控在其他标签运行」；无数据时「监控未启动」+「启动监控」按钮
+- App.tsx 自动采样 effect：活动标签终端 `ready` 后**每会话自动启动一次**监控（`autoMonitored` ref 集合记忆，用户手动停止不强制重启）；切换活动标签时若采样器仍在运行则跟随切换（单采样器语义）
+- `styles.css` 状态卡样式段（.status-card/.sc-*，侧栏 240px 内紧凑排版）
+- 验证：`tsc && vite build` 通过（index 1107 KB）；.app 后台重建中
