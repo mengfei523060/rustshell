@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"主窗口默认权限（P0：core + dialog；后续按模块最小化追加）","local":true,"windows":["main"],"permissions":["core:default","dialog:default"]}}
+{"default":{"identifier":"default","description":"主窗口默认权限（P0：core + dialog；后续按模块最小化追加）","local":true,"windows":["main"],"permissions":["core:default","dialog:default","notification:default"]}}
