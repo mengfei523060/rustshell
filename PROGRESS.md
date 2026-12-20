@@ -25,8 +25,8 @@
 | P0 环境与骨架 | 🚧 进行中 | 4/6（0.5 CI 待远端；0.6 spike 成功路径待密码） |
 | P1 会话+SSH+终端 MVP | ✅ 代码完成 | 8/8（端到端验证待登录实测） |
 | P2 SFTP 文件管理 | 🚧 进行中 | 7/8（2.8 吞吐基准待实测） |
-| P3 监控与网络诊断 | ⬜ 未开始 | 0/6 |
-| P4 命令系统 | ⬜ 未开始 | 0/6 |
+| P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
+| P4 命令系统 | 🚧 进行中 | 4.1/4.3 后端完成（前端进行中） |
 | P5 编辑器与传输完善 | ⬜ 未开始 | 0/4 |
 | P6 打磨与发布 | ⬜ 未开始 | 0/9 |
 
@@ -240,3 +240,19 @@
   - 测试：9 个解析单测（Unix 回包/无主机名+标志/`* * *`、Windows EN/ZH、超时行 EN/ZH、表头摘要过滤、亚毫秒+大 RTT）——全量 105/105 绿
   - 构建：cargo test netdiag 18/18；tsc+vite build 通过；commit 6690520（7 files +584）
   - ⏳ 运行时验收（会话树右键→表格渲染）待 GUI 操作；Windows tracert 分支待 Windows 实机或 B1
+
+## P4 命令系统
+
+- ✅ **4.1a 数据层 + 占位符引擎**（14:05–14:20，commit 75e4f53 系列；122/122 测试绿）
+  - `store/db.rs` v2 迁移：templates/quick_cmds/history 三表（user_version=2，幂等）；history 表 (id, session_id NULL, cmd, ts) + 90 天/500 条上限清理（`history_cap_prunes_oldest` 覆盖）
+  - `store/dao.rs` 9 函数：list/save/delete templates（save 按 id None 新建/Some 更新）、list/save/delete/reorder quick_cmds（新建排末尾、更新保留 sort_order）、add_history（同会话最近相同命令去重）/list_history（session 范围 + NULL 全局、ts DESC、limit）
+  - `templates.rs` 占位符引擎：`{name}` 字符串替换；`$`/`{{`/`}}` 转义保护；`parse_params`（params_json → TemplateParam{name, default, required}）；`prepare` 一步式（值解析：用户值>default；必填缺失→Err；选填无默认→空串）；13 单测（转义/缺失/特殊字符/重复占位符/JSON 非法）
+- ✅ **4.1b 命令系统 IPC**（14:20–14:41，commit 1d1dac7；cargo check 0 警告、122/122 测试绿）
+  - `ipc/commands.rs` 9 命令：list/save/delete templates、list/save/delete quick、list_history(sessionId?, limit clamp 1..500 默认 100)、batch_exec、run_template
+  - 执行核心 `exec_streaming`：数据连接上另开 **exec 通道**（不复用 shell 通道），手动 `channel.wait()` 循环——Data→Stdout 块、ExtendedData{ext:1}→Stderr 块（RFC 4254）、ExitStatus→退出码、Eof 后继续等、None 结束。**不用 make_reader()**（russh ChannelRx 丢弃非 Data 消息且 Eof 后关 receiver，无法分离 stdout/stderr，channels/io/rx.rs）
+  - `resolve_handles` 阶段一并发解析句柄（monitor_handle 懒建立数据连接；known_hosts 未确认→HOSTKEY 错误按会话隔离）；阶段二 `run_one` join_all 并发 exec + 历史必入库（成功失败都入，dao 去重兜底）
+  - `batch_exec`：Channel<BatchChunk> 流式推送 {sessionId, kind: stdout|stderr|exit, text}；Exit.text=退出码字符串/错误消息/空串（前端 parse i32 判定着色）；解析失败会话立即推 Exit 错误块
+  - `run_template`：list_templates 过滤 id → `templates::prepare` 渲染（必填缺失→Err）→ 同路径并发 → Vec<SessionOutcome{sessionId, sessionName, exitCode, stdout, stderr, error}> 聚合直接返回（解析失败会话也产出 outcome）
+  - 已知局限（PROGRESS 记录）：无单会话超时/取消（服务端挂起阻塞该任务，P4 范围外）
+  - lib.rs 注册 9 命令；Cargo.toml +futures 0.3（join_all；russh 本身依赖，增量极小）
+  - ⏳ 前端（4.1c 模板 CRUD+参数弹窗+聚合视图 / 4.2 快捷抽屉 / 4.3 批量聚合视图 / 4.4 广播）进行中；运行时验收（M4「选 5 台→模板下发→聚合查看」）待 GUI/B1
