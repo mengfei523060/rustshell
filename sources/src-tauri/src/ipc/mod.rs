@@ -4,6 +4,7 @@
 pub mod commands;
 pub mod credentials;
 pub mod integration;
+pub mod logs;
 pub mod monitor;
 pub mod netdiag;
 pub mod pack;

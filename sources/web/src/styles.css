@@ -2157,3 +2157,24 @@ body {
   font-size: 12px;
   color: var(--err);
 }
+
+/* P6.8 日志区 */
+.log-dir {
+  flex: 1;
+  font-size: 11px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.log-msg {
+  font-size: 11px;
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}

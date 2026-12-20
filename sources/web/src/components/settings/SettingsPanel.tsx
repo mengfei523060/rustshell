@@ -4,9 +4,12 @@
 // - 终端：字号 8-28 / 行距 1.0-2.0 / 字体族（实时生效，term.setOptions 联动）
 // - 监控：采样间隔 1-60 秒（采样中自动以新间隔重启）
 // - 传输：并发 1-10（重启生效，UI 注记）
+// - 日志（P6.8）：目录展示 + 一键导出最新日志（保存框选路径）
 import { useEffect, useRef, useState } from "react";
+import { save as dialogSave } from "@tauri-apps/plugin-dialog";
 import { useSettings, FONT_SIZE_RANGE, LINE_HEIGHT_RANGE, CONCURRENCY_RANGE, INTERVAL_RANGE, DEFAULT_FONT_FAMILY } from "../../stores/settings";
 import { BUILTIN_THEMES, type Theme } from "../../lib/themes";
+import { logDir, exportLogs } from "../../ipc/client";
 
 export default function SettingsPanel() {
   const open = useSettings((s) => s.open);
@@ -30,6 +33,41 @@ export default function SettingsPanel() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importErr, setImportErr] = useState<string | null>(null);
+
+  // ---- P6.8 日志导出 ----
+  const [logPath, setLogPath] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+
+  // 打开面板时读日志目录（失败静默：stderr 回退模式无目录）
+  useEffect(() => {
+    if (!open) return;
+    logDir()
+      .then(setLogPath)
+      .catch(() => setLogPath(null));
+  }, [open]);
+
+  /** 一键导出：保存框选路径 → 后端复制最新日志。 */
+  const exportLog = async () => {
+    setExporting(true);
+    setExportMsg(null);
+    try {
+      const path = await dialogSave({
+        defaultPath: `rustshell-${new Date().toISOString().slice(0, 10)}.log`,
+        filters: [{ name: "日志", extensions: ["log"] }],
+      });
+      if (!path) {
+        setExporting(false);
+        return; // 用户取消
+      }
+      const saved = await exportLogs(String(path));
+      setExportMsg(`已导出：${saved}`);
+    } catch (e) {
+      setExportMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   // Esc 关闭
   useEffect(() => {
@@ -200,6 +238,24 @@ export default function SettingsPanel() {
             />
             <em>{transferConcurrency}</em>
           </label>
+        </section>
+
+        {/* ---- 日志（P6.8）---- */}
+        <section className="settings-section">
+          <h4>日志</h4>
+          <div className="settings-row">
+            <span>目录</span>
+            <code className="log-dir" title={logPath ?? undefined}>
+              {logPath ?? "（读取中…）"}
+            </code>
+          </div>
+          <div className="settings-row">
+            <span>导出</span>
+            <button className="tool-btn" onClick={exportLog} disabled={exporting}>
+              {exporting ? "导出中…" : "导出最新日志"}
+            </button>
+            {exportMsg && <em className="log-msg">{exportMsg}</em>}
+          </div>
         </section>
 
         <div className="modal-actions">

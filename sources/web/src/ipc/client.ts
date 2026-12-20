@@ -600,3 +600,11 @@ export const settingsSet = (key: string, value: string) =>
 /** 全量设置键值（设置中心启动加载）。 */
 export const settingsAll = () =>
   invoke<Record<string, string>>("settings_all");
+
+// ---- P6.8 日志与排障 ----
+
+/** 日志目录路径（展示用）。 */
+export const logDir = () => invoke<string>("log_dir");
+/** 一键导出最新日志到用户选择路径（保存框选出的）。 */
+export const exportLogs = (savePath: string) =>
+  invoke<string>("export_logs", { savePath });

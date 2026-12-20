@@ -89,6 +89,22 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION"),
                 std::env::consts::OS
             );
+            // P6.8 崩溃兜底：panic 时把位置与原因写入日志/stderr（尽力而为，
+            //  subscriber 未就绪时 eprintln 仍可见）。不改变默认 panic 行为（仍 unwind/abort）。
+            std::panic::set_hook(Box::new(|info| {
+                let payload = info
+                    .payload()
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("未知 panic");
+                let location = info
+                    .location()
+                    .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                    .unwrap_or_else(|| "<未知位置>".to_string());
+                eprintln!("[rustshell] PANIC {location}: {payload}");
+                tracing::error!(target: "rustshell::panic", "PANIC {location}: {payload}");
+            }));
             // P1.1：SQLite 状态。路径决策：RUSTSHELL_DATA_DIR 环境变量 > app_data_dir。
             // 初始化失败只记错误不阻塞启动（会话存储不可用，后续 IPC 再报错）。
             let db_result: anyhow::Result<store::Db> = (|| {
@@ -150,6 +166,9 @@ pub fn run() {
             ipc::settings::settings_get,
             ipc::settings::settings_set,
             ipc::settings::settings_all,
+            // P6.8 日志与排障
+            ipc::logs::log_dir,
+            ipc::logs::export_logs,
             // P1.4 连接核心（PLAN §2.5）
             ipc::sessions::test_connection,
             ipc::sessions::connect_session,
