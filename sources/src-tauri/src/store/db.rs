@@ -158,4 +158,13 @@ impl Db {
         .await
         .map_err(|e| anyhow::anyhow!("数据库任务失败：{e}"))?
     }
+
+    /// P6.3 同步短锁访问（仅启动 setup 等无 await 上下文用；锁不跨 await）。
+    pub(crate) fn with_sync<F, T>(&self, f: F) -> Option<T>
+    where
+        F: FnOnce(&Connection) -> T,
+    {
+        let guard = self.conn.lock().ok()?;
+        Some(f(&guard))
+    }
 }

@@ -1,0 +1,6 @@
+{
+  "name": "Tokyo Night",
+  "bg": "#1a1b26", "panel": "#16161e", "fg": "#c0caf5", "fgDim": "#787c99", "border": "#292e42",
+  "accent": "#7aa2f7", "ok": "#9ece6a", "err": "#f7768e", "warn": "#e0af68", "cursor": "#c0caf5",
+  "ansi": ["#15161e","#f7768e","#9ece6a","#e0af68","#7aa2f7","#bb9af7","#7dcfff","#a9b1d6","#414868","#f7768e","#9ece6a","#e0af68","#7aa2f7","#bb9af7","#7dcfff","#c0caf5"]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "One Dark",
+  "bg": "#282c34", "panel": "#21252b", "fg": "#abb2bf", "fgDim": "#5c6370", "border": "#3e4451",
+  "accent": "#61afef", "ok": "#98c379", "err": "#e06c75", "warn": "#e5c07b", "cursor": "#528bff",
+  "ansi": ["#1e2127","#e06c75","#98c379","#e5c07b","#61afef","#c678dd","#56b6c2","#abb2bf","#5c6370","#e06c75","#98c379","#e5c07b","#61afef","#c678dd","#56b6c2","#ffffff"]
+}

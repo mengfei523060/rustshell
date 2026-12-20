@@ -2036,3 +2036,110 @@ body {
 .editor-hint {
   opacity: 0.7;
 }
+
+/* ---- P6.2/P6.3 设置中心（SettingsPanel） ---- */
+.settings-modal {
+  width: 520px;
+}
+.settings-section {
+  margin: 14px 0;
+}
+.settings-section h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.settings-row > span {
+  flex: 0 0 190px;
+  color: var(--fg);
+}
+.settings-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+.settings-row input[type="text"] {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: inherit;
+}
+.settings-row em {
+  flex: 0 0 44px;
+  text-align: right;
+  font-style: normal;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.theme-swatch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  font-family: inherit;
+  text-align: left;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.theme-swatch:hover {
+  border-color: var(--accent);
+}
+.theme-swatch.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.swatch-dot {
+  flex: 0 0 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.swatch-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.swatch-del {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: 4px;
+  opacity: 0.6;
+}
+.swatch-del:hover {
+  opacity: 1;
+  background: var(--err);
+  color: var(--bg);
+}
+.theme-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.settings-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--err);
+}

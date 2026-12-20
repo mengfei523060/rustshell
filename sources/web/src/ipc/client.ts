@@ -575,3 +575,17 @@ export const runTemplate = (
   sessionIds: string[],
   params: Record<string, string>,
 ) => invoke<SessionOutcome[]>("run_template", { templateId, sessionIds, params });
+
+// ---- P6.2/P6.3 设置与外观 ----
+
+/** 读单个设置键（不存在 → null）。 */
+export const settingsGet = (key: string) =>
+  invoke<string | null>("settings_get", { key });
+
+/** 写单个设置键（存在即覆写）。 */
+export const settingsSet = (key: string, value: string) =>
+  invoke<void>("settings_set", { key, value });
+
+/** 全量设置键值（设置中心启动加载）。 */
+export const settingsAll = () =>
+  invoke<Record<string, string>>("settings_all");

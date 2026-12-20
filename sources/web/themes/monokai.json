@@ -1,0 +1,6 @@
+{
+  "name": "Monokai",
+  "bg": "#272822", "panel": "#1e1f1c", "fg": "#f8f8f2", "fgDim": "#75715e", "border": "#3e3d32",
+  "accent": "#66d9ef", "ok": "#a6e22e", "err": "#f92672", "warn": "#e6db74", "cursor": "#f8f8f2",
+  "ansi": ["#272822","#f92672","#a6e22e","#f4bf75","#66d9ef","#ae81ff","#a1efe4","#f8f8f2","#75715e","#f92672","#a6e22e","#f4bf75","#66d9ef","#ae81ff","#a1efe4","#f9f8f5"]
+}

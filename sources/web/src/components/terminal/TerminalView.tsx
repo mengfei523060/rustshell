@@ -22,31 +22,8 @@ import {
   type SessionEvent,
 } from "../../lib/bridge";
 import { useTerminals } from "../../stores/terminals";
-
-// 与 styles.css 的 Catppuccin Mocha 变量联动
-const XTERM_THEME = {
-  background: "#1e1e2e",
-  foreground: "#cdd6f4",
-  cursor: "#f5e0dc",
-  cursorAccent: "#1e1e2e",
-  selectionBackground: "#585b7088",
-  black: "#45475a",
-  red: "#f38ba8",
-  green: "#a6e3a1",
-  yellow: "#f9e2af",
-  blue: "#89b4fa",
-  magenta: "#f5c2e7",
-  cyan: "#94e2d5",
-  white: "#bac2de",
-  brightBlack: "#585b70",
-  brightRed: "#f38ba8",
-  brightGreen: "#a6e3a1",
-  brightYellow: "#f9e2af",
-  brightBlue: "#89b4fa",
-  brightMagenta: "#f5c2e7",
-  brightCyan: "#94e2d5",
-  brightWhite: "#a6adc8",
-};
+import { useSettings } from "../../stores/settings";
+import { toXtermTheme } from "../../lib/themes";
 
 export default function TerminalView({ sessionId }: { sessionId: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -57,6 +34,32 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
   const [hkPrompt, setHkPrompt] = useState<HostKeyPrompt | null>(null);
   /** 指纹确认后重试连接（effect 内 start 的引用） */
   const startRef = useRef<(() => void) | null>(null);
+  /** P6.2：终端实例引用（设置联动 setOptions 用） */
+  const termRef = useRef<Terminal | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
+
+  // P6.2/P6.3：主题与字体设置（创建时用初值；变更经下方 effect 联动，不重建终端）
+  const theme = useSettings((s) => s.theme);
+  const fontSize = useSettings((s) => s.fontSize);
+  const lineHeight = useSettings((s) => s.lineHeight);
+  const fontFamily = useSettings((s) => s.fontFamily);
+
+  // 设置变更 → 实时应用到已创建终端（theme/font 联动，PLAN §3.10）
+  // 注：@xterm/xterm 5.x 无 setOptions（旧 xterm API），options 对象可直接改。
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.theme = toXtermTheme(theme);
+    term.options.fontSize = fontSize;
+    term.options.lineHeight = lineHeight;
+    term.options.fontFamily = fontFamily;
+    // 字号/行距改变网格尺寸 → 重新 fit + 上报 PTY
+    try {
+      fitRef.current?.fit();
+    } catch {
+      // 忽略：ResizeObserver 会再 fit
+    }
+  }, [theme, fontSize, lineHeight, fontFamily]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -64,15 +67,19 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
     let disposed = false;
     let unlisten: UnlistenFn | null = null;
 
+    // P6.2：创建即用当前设置（变更经上方 effect 联动，不重建终端）
+    const st0 = useSettings.getState();
     const term = new Terminal({
       scrollback: 20000, // PLAN：运维长历史（默认 1000 不够）
-      fontSize: 13,
-      fontFamily:
-        'ui-monospace, "SF Mono", Menlo, Consolas, "Courier New", monospace',
+      fontSize: st0.fontSize,
+      lineHeight: st0.lineHeight,
+      fontFamily: st0.fontFamily,
       cursorBlink: true,
-      theme: XTERM_THEME,
+      theme: toXtermTheme(st0.theme),
     });
+    termRef.current = term;
     const fit = new FitAddon();
+    fitRef.current = fit;
     term.loadAddon(fit);
     term.open(container);
     try {
@@ -176,6 +183,8 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
       resizeDisp.dispose();
       void unlisten?.();
       term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
     };
   }, [sessionId, setStatusStore, setCwdStore]);
 

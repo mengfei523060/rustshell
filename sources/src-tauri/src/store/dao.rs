@@ -310,6 +310,15 @@ pub fn set_setting(conn: &Connection, k: &str, v: &str) -> Result<()> {
     Ok(())
 }
 
+/// P6.3 设置中心：全量键值（启动加载设置用）。
+pub fn list_settings(conn: &Connection) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare("SELECT k, v FROM settings ORDER BY k")?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 // ---- P4 命令系统（v2 迁移：templates / quick_cmds / history，PLAN §2.6/§3.8）----
 
 /// 命令模板行：body 含 `{占位符}`，params_json 定义占位符列表（名称/默认值/是否必填）。

@@ -1,0 +1,6 @@
+{
+  "name": "Ayu Mirage",
+  "bg": "#1f2430", "panel": "#191e2a", "fg": "#cbccc6", "fgDim": "#5c6773", "border": "#232834",
+  "accent": "#73d0ff", "ok": "#a6cc70", "err": "#f28779", "warn": "#ffd580", "cursor": "#ffcc66",
+  "ansi": ["#191e2a","#f28779","#a6cc70","#ffd580","#73d0ff","#dfbfff","#95e6cb","#cbccc6","#5c6773","#f28779","#a6cc70","#ffd580","#73d0ff","#dfbfff","#95e6cb","#ffffff"]
+}

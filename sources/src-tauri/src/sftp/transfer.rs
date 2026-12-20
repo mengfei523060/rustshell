@@ -133,12 +133,14 @@ pub struct TransferManager {
 }
 
 impl TransferManager {
-    pub fn new() -> Self {
+    /// 自定义并发上限（P6.3 设置中心 `transfer.concurrency` 启动时读取；
+    /// 默认 MAX_CONCURRENT=3，至少 1，上限由调用方 clamp）。
+    pub fn with_concurrency(max_concurrent: usize) -> Self {
         Self {
             tasks: Mutex::new(HashMap::new()),
             cancels: Mutex::new(HashMap::new()),
             pauses: Mutex::new(HashMap::new()),
-            sem: Semaphore::new(MAX_CONCURRENT),
+            sem: Semaphore::new(max_concurrent.max(1)),
             seq: AtomicU64::new(0),
         }
     }
@@ -869,7 +871,7 @@ mod tests {
 
     #[tokio::test]
     async fn manager_register_list_cancel_lifecycle() {
-        let tm = Arc::new(TransferManager::new());
+        let tm = Arc::new(TransferManager::with_concurrency(MAX_CONCURRENT));
         let t1 = tm
             .register("s1".into(), TransferKind::Download, "/r/a".into(), "/l/a".into(), 10)
             .await;

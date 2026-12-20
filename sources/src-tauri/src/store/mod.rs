@@ -92,6 +92,19 @@ impl Db {
         self.with(move |c| dao::set_setting(c, &k, &v)).await
     }
 
+    /// P6.3 全量设置键值（设置中心启动加载）。
+    pub async fn list_settings(&self) -> anyhow::Result<Vec<(String, String)>> {
+        self.with(dao::list_settings).await
+    }
+
+    /// P6.3 同步读单键（仅启动 setup 用：transfer.concurrency 需在
+    /// TransferManager 构造前读取；短锁、绝不跨 await，与 with 同语义）。
+    pub fn get_setting_sync(&self, k: &str) -> Option<String> {
+        let k = k.to_string();
+        self.with_sync(move |c| dao::get_setting(c, &k).ok().flatten())
+            .flatten()
+    }
+
     // ---- P4 命令系统（templates / quick_cmds / history）----
 
     pub async fn list_templates(&self) -> anyhow::Result<Vec<dao::Template>> {

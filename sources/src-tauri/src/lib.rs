@@ -40,6 +40,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            // P6.3：传输并发上限（从设置读取，见下方 db_result Ok 分支；
+            // DB 不可用时保持默认 MAX_CONCURRENT）
+            let mut transfer_concurrency = sftp::transfer::MAX_CONCURRENT;
             // P0 步骤 0.3：日志写应用日志目录（macOS: ~/Library/Logs/<id>/）
             // tauri 2.x 的 app_log_dir() 返回 Result；目录创建也可能失败（如沙箱限制）——
             // 任一步失败都回退 stderr，日志初始化绝不允许 panic 拖垮应用。
@@ -98,6 +101,11 @@ pub fn run() {
             match db_result {
                 Ok(db) => {
                     tracing::info!("SQLite 就绪");
+                    // P6.3：传输并发设置（启动同步读取；设置中心改动后重启生效）
+                    transfer_concurrency = db
+                        .get_setting_sync("transfer.concurrency")
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(sftp::transfer::MAX_CONCURRENT);
                     app.manage(db);
                 }
                 Err(e) => tracing::error!("SQLite 初始化失败（会话存储不可用）：{e:#}"),
@@ -108,8 +116,10 @@ pub fn run() {
             let mgr = ssh::manager::SessionManager::default();
             mgr.attach_app(app.handle().clone());
             app.manage(mgr);
-            // P2.3：传输队列（Arc 共享给后台 worker；并发上限见 transfer::MAX_CONCURRENT）
-            app.manage(std::sync::Arc::new(sftp::transfer::TransferManager::new()));
+            // P2.3：传输队列（Arc 共享给后台 worker；P6.3 并发上限读自设置）
+            app.manage(std::sync::Arc::new(
+                sftp::transfer::TransferManager::with_concurrency(transfer_concurrency.clamp(1, 10)),
+            ));
             // P2.4：目录 LRU 缓存（TTL 60s，大目录二次进入秒开）
             app.manage(sftp::cache::DirCache::new());
             // P3.1：监控采样管理器（Arc 共享给采样 task 与 IPC 命令）
@@ -133,6 +143,10 @@ pub fn run() {
             ipc::credentials::set_credential,
             ipc::credentials::clear_credential,
             ipc::credentials::has_credential,
+            // P6.2/P6.3 设置与外观
+            ipc::settings::settings_get,
+            ipc::settings::settings_set,
+            ipc::settings::settings_all,
             // P1.4 连接核心（PLAN §2.5）
             ipc::sessions::test_connection,
             ipc::sessions::connect_session,

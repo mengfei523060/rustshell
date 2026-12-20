@@ -1,0 +1,6 @@
+{
+  "name": "Catppuccin Latte",
+  "bg": "#eff1f5", "panel": "#e6e9ef", "fg": "#4c4f69", "fgDim": "#6c6f85", "border": "#ccd0da",
+  "accent": "#1e66f5", "ok": "#40a02b", "err": "#d20f39", "warn": "#df8e1d", "cursor": "#dc8a78",
+  "ansi": ["#5c5f77","#d20f39","#40a02b","#df8e1d","#1e66f5","#ea76cb","#179299","#acb0be","#6c6f85","#d20f39","#40a02b","#df8e1d","#1e66f5","#ea76cb","#179299","#bcc0cc"]
+}

@@ -1,0 +1,213 @@
+// 设置中心面板（P6.2 主题 + P6.3 设置，PLAN §3.10/§506-507）。
+// 模态框（复用 .modal-mask/.modal 样式，与 TransferPanel 同模式）：
+// - 主题：12 套内置 swatch 网格 + 导入/导出 JSON + 自定义主题删除
+// - 终端：字号 8-28 / 行距 1.0-2.0 / 字体族（实时生效，term.setOptions 联动）
+// - 监控：采样间隔 1-60 秒（采样中自动以新间隔重启）
+// - 传输：并发 1-10（重启生效，UI 注记）
+import { useEffect, useRef, useState } from "react";
+import { useSettings, FONT_SIZE_RANGE, LINE_HEIGHT_RANGE, CONCURRENCY_RANGE, INTERVAL_RANGE, DEFAULT_FONT_FAMILY } from "../../stores/settings";
+import { BUILTIN_THEMES, type Theme } from "../../lib/themes";
+
+export default function SettingsPanel() {
+  const open = useSettings((s) => s.open);
+  const setOpen = useSettings((s) => s.setOpen);
+  const theme = useSettings((s) => s.theme);
+  const customThemes = useSettings((s) => s.customThemes);
+  const fontSize = useSettings((s) => s.fontSize);
+  const lineHeight = useSettings((s) => s.lineHeight);
+  const fontFamily = useSettings((s) => s.fontFamily);
+  const monitorIntervalSec = useSettings((s) => s.monitorIntervalSec);
+  const transferConcurrency = useSettings((s) => s.transferConcurrency);
+  const error = useSettings((s) => s.error);
+  const setTheme = useSettings((s) => s.setTheme);
+  const importTheme = useSettings((s) => s.importTheme);
+  const removeCustomTheme = useSettings((s) => s.removeCustomTheme);
+  const setFontSize = useSettings((s) => s.setFontSize);
+  const setLineHeight = useSettings((s) => s.setLineHeight);
+  const setFontFamily = useSettings((s) => s.setFontFamily);
+  const setMonitorIntervalSec = useSettings((s) => s.setMonitorIntervalSec);
+  const setTransferConcurrency = useSettings((s) => s.setTransferConcurrency);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importErr, setImportErr] = useState<string | null>(null);
+
+  // Esc 关闭
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, setOpen]);
+
+  if (!open) return null;
+
+  /** 导出当前主题为 JSON 文件（下载）。 */
+  const exportTheme = (t: Theme) => {
+    const blob = new Blob([JSON.stringify(t, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `rustshell-theme-${t.name}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  /** 导入主题 JSON 文件。 */
+  const onImportFile = async (file: File) => {
+    setImportErr(null);
+    try {
+      const text = await file.text();
+      await importTheme(text);
+    } catch (e) {
+      setImportErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const allThemes = [...BUILTIN_THEMES, ...customThemes];
+
+  return (
+    <div className="modal-mask" onClick={() => setOpen(false)}>
+      <div
+        className="modal settings-modal"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-title">设置</div>
+
+        {error && <p className="settings-error">{error}</p>}
+
+        {/* ---- 主题 ---- */}
+        <section className="settings-section">
+          <h4>主题</h4>
+          <div className="theme-grid">
+            {allThemes.map((t) => (
+              <button
+                key={t.name}
+                className={`theme-swatch${t.name === theme.name ? " on" : ""}`}
+                style={{ background: t.bg, color: t.fg, borderColor: t.border }}
+                onClick={() => void setTheme(t)}
+                title={t.name}
+              >
+                <span className="swatch-dot" style={{ background: t.accent }} />
+                <span className="swatch-name">{t.name}</span>
+                {customThemes.some((c) => c.name === t.name) && (
+                  <span
+                    className="swatch-del"
+                    title="删除自定义主题"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void removeCustomTheme(t.name);
+                    }}
+                  >
+                    ×
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          <div className="theme-actions">
+            <button
+              className="tool-btn"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              导入主题 JSON
+            </button>
+            <button className="tool-btn" onClick={() => exportTheme(theme)}>
+              导出当前主题
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void onImportFile(f);
+                e.target.value = "";
+              }}
+            />
+          </div>
+          {importErr && <p className="settings-error">{importErr}</p>}
+        </section>
+
+        {/* ---- 终端 ---- */}
+        <section className="settings-section">
+          <h4>终端</h4>
+          <label className="settings-row">
+            <span>字号（{FONT_SIZE_RANGE[0]}-{FONT_SIZE_RANGE[1]}px）</span>
+            <input
+              type="range"
+              min={FONT_SIZE_RANGE[0]}
+              max={FONT_SIZE_RANGE[1]}
+              value={fontSize}
+              onChange={(e) => void setFontSize(Number(e.target.value))}
+            />
+            <em>{fontSize}</em>
+          </label>
+          <label className="settings-row">
+            <span>行距（{LINE_HEIGHT_RANGE[0]}-{LINE_HEIGHT_RANGE[1]}）</span>
+            <input
+              type="range"
+              min={LINE_HEIGHT_RANGE[0]}
+              max={LINE_HEIGHT_RANGE[1]}
+              step={0.1}
+              value={lineHeight}
+              onChange={(e) => void setLineHeight(Number(e.target.value))}
+            />
+            <em>{lineHeight.toFixed(1)}</em>
+          </label>
+          <label className="settings-row">
+            <span>字体族</span>
+            <input
+              type="text"
+              value={fontFamily}
+              placeholder={DEFAULT_FONT_FAMILY}
+              onChange={(e) => void setFontFamily(e.target.value)}
+            />
+          </label>
+        </section>
+
+        {/* ---- 监控 ---- */}
+        <section className="settings-section">
+          <h4>监控</h4>
+          <label className="settings-row">
+            <span>采样间隔（{INTERVAL_RANGE[0]}-{INTERVAL_RANGE[1]} 秒）</span>
+            <input
+              type="range"
+              min={INTERVAL_RANGE[0]}
+              max={INTERVAL_RANGE[1]}
+              value={monitorIntervalSec}
+              onChange={(e) => void setMonitorIntervalSec(Number(e.target.value))}
+            />
+            <em>{monitorIntervalSec}s</em>
+          </label>
+        </section>
+
+        {/* ---- 传输 ---- */}
+        <section className="settings-section">
+          <h4>传输</h4>
+          <label className="settings-row">
+            <span>并发任务数（{CONCURRENCY_RANGE[0]}-{CONCURRENCY_RANGE[1]}，重启生效）</span>
+            <input
+              type="range"
+              min={CONCURRENCY_RANGE[0]}
+              max={CONCURRENCY_RANGE[1]}
+              value={transferConcurrency}
+              onChange={(e) => void setTransferConcurrency(Number(e.target.value))}
+            />
+            <em>{transferConcurrency}</em>
+          </label>
+        </section>
+
+        <div className="modal-actions">
+          <button className="tool-btn" onClick={() => setOpen(false)}>
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

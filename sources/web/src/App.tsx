@@ -11,6 +11,7 @@ import CommandInput from "./components/commands/CommandInput";
 import SplitPane from "./components/layout/SplitPane";
 import TransferPanel from "./components/transfers/TransferPanel";
 import RemoteEditor from "./components/editor/RemoteEditor";
+import SettingsPanel from "./components/settings/SettingsPanel";
 import { useSessions } from "./stores/sessions";
 import { useTerminals } from "./stores/terminals";
 import { useFiles } from "./stores/files";
@@ -18,6 +19,7 @@ import { useTransfers } from "./stores/transfers";
 import { useMonitor } from "./stores/monitor";
 import { usePing } from "./stores/ping";
 import { useCommands } from "./stores/commands";
+import { useSettings } from "./stores/settings";
 import { STATUS_TEXT } from "./lib/bridge";
 import "./styles.css";
 
@@ -51,13 +53,19 @@ export default function App() {
   const setCommandsOpen = useCommands((s) => s.setOpen);
   const quickOpen = useCommands((s) => s.quickOpen);
   const setQuickOpen = useCommands((s) => s.setQuickOpen);
+  // P6.2/P6.3：设置中心（主题/字体/采样间隔/传输并发）
+  const settingsOpen = useSettings((s) => s.open);
+  const setSettingsOpen = useSettings((s) => s.setOpen);
+  const settingsLoad = useSettings((s) => s.load);
   const pingSync = usePing((s) => s.sync);
 
   useEffect(() => {
     appInfo()
       .then(setInfo)
       .catch((e) => setError(String(e)));
-  }, []);
+    // P6.2/P6.3：启动加载设置（主题 CSS/字体/采样间隔同步；幂等）
+    void settingsLoad();
+  }, [settingsLoad]);
 
   // 传输进度事件订阅（P2.3）：rustshell://transfer → transfers store 镜像更新
   useEffect(() => {
@@ -211,6 +219,14 @@ export default function App() {
           >
             快捷
           </button>
+          <button
+            className={`tool-btn file-toggle${settingsOpen ? " active" : ""}`}
+            title="设置中心（主题/终端/监控/传输）"
+            aria-pressed={settingsOpen}
+            onClick={() => setSettingsOpen(!settingsOpen)}
+          >
+            设置
+          </button>
         </nav>
         {/* P4.5 命令补全输入框：三源模糊补全，回车写入活动终端（终端外本地输入） */}
         <CommandInput />
@@ -242,6 +258,7 @@ export default function App() {
       <TransferPanel />
       <QuickBar />
       <RemoteEditor />
+      <SettingsPanel />
       <footer className="statusbar">
         <span>
           {info ? `${info.platform}/${info.arch}` : "连接后端…"} · 会话{" "}
@@ -255,7 +272,7 @@ export default function App() {
           </span>
         )}
         {(storeError || error) && <span className="status-err">存储/IPC 异常</span>}
-        <span>P5 · PLAN v1.1</span>
+        <span>P6 · PLAN v1.1</span>
       </footer>
     </div>
   );
