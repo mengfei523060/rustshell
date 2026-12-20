@@ -402,3 +402,21 @@
 - App.tsx 自动采样 effect：活动标签终端 `ready` 后**每会话自动启动一次**监控（`autoMonitored` ref 集合记忆，用户手动停止不强制重启）；切换活动标签时若采样器仍在运行则跟随切换（单采样器语义）
 - `styles.css` 状态卡样式段（.status-card/.sc-*，侧栏 240px 内紧凑排版）
 - 验证：`tsc && vite build` 通过（index 1107 KB）；.app 后台重建中
+
+### P6.11–6.14 单实例 / 关窗确认+托盘 / 快捷键自定义 / 终端内搜索（19:44）
+
+- 用户从 FinalShell 功能对照清单勾选「3,4,5,6」四项：快捷键自定义、托盘+关窗确认、单实例、终端内搜索。
+- **6.11 单实例**：`tauri-plugin-single-instance = "2"`；`init` 回调里 `get_webview_window("main")` → `show()` + `set_focus()`。实测：运行中二次 `open RustShell.app` 仍仅 1 进程、原窗口被拉起。
+- **6.12 关窗确认 + 托盘**：
+  - `lib.rs`：`FORCE_CLOSE: AtomicBool` + `#[tauri::command] confirm_close`（置位 → 关主窗 → `app.exit(0)`）；`.on_window_event` 拦截 `CloseRequested`——`states_snapshot()` 中 Connecting/Authenticated/Ready/Reconnecting 计数 >0 → `prevent_close()` + emit `rustshell://close-request`（payload=连接数）；无活动连接 → `prevent_close()` + `hide()`（最小化到托盘，不销毁窗口）
+  - 托盘：`TrayIconBuilder`（menu：显示主窗口/退出；`on_tray_icon_event` Click 切换显隐；macOS 走 `icon_templated`（2.13 起 `icon_as_template` deprecated），fallback `Image::from_bytes` 需 `image-png` feature）；`RunEvent::Reopen` 恢复隐藏窗口（Dock 点击）
+  - 前端：`client.ts` += `CLOSE_REQUEST_EVENT`/`confirmClose()`；`App.tsx` listen → `dialogConfirm("有 N 个活动连接…")` → 确认走 `confirmClose()`
+  - 实测全链路：连测试服务器 → File→Close Window 触发 → 确认框「有 1 个活动连接…」弹出 → Cancel 窗口与连接保留 → 再触发点 OK → 应用退出；托盘图标经 app 级 AX `AXMenuExtra help="RustShell"` 确认存在
+- **6.13 快捷键自定义**：新文件 `sources/web/src/lib/shortcuts.ts`——动作集（terminalSearch/closeTab/nextTab/prevTab）+ 规范组合键串（token 序 ctrl/alt/shift/mod，mod=mac Meta 其余 Ctrl）+ `REQUIRED_COMBOS`（mod+c/mod+v/ctrl+c/ctrl+v/ctrl+r/mod+r 拒绝绑定并说明）+ `comboFromEvent/matchCombo/requiredReason/displayCombo(defaultShortcuts)` + 模块级处理器注册表 `registerShortcutHandler/useShortcut` + App 级 `dispatchShortcut`（编辑类目标上无修饰键组合跳过）
+  - `stores/settings.ts` += `shortcuts` 状态（持久化键 `shortcuts`，缺失项填默认）+ `setShortcut`；`SettingsPanel.tsx` += 快捷键区（录制按钮 capture keydown、Esc 取消、必需键报错、逐行重置）
+  - `App.tsx` window keydown dispatcher + 标签动作处理器（closeTab/nextTab/prevTab）
+  - 实测：设置面板渲染 ⌘F/⌘W/⌘]（mac 符号）+ 重置；**默认菜单 File→Close Window 不抢 ⌘W**（webview 收到键事件，closeTab 生效——曾疑冲突，实测否定）
+- **6.14 终端内搜索**：`TerminalView.tsx` 接 `@xterm/addon-search`（依赖已在）——`.term-search` 浮条（输入即搜、Enter/Shift+Enter 上下个、计数 n/N、Esc 关闭并 `clearDecorations()`）；仅活动标签生效；`onDidChangeResults` 回调字段为 `resultIndex/resultCount`（映射到内部 index/resultCount）
+  - 实测：Cmd+F 搜索条弹出（右上浮条 + ↑↓×）
+- 验证：cargo check 0 警告；cargo test **142/142**；vite build 通过；.app 重建 + ad-hoc 签名后 GUI 实测四项全过
+- 踩坑：沙箱 bash `nohup` 直启二进制拿不到钥匙串（`UNIQ(Operation not permitted)`），须 `open RustShell.app` 走 LaunchServices；`build_app.sh` 必须带 `CARGO_HOME=/Users/dream/ai/shell/.cargo`

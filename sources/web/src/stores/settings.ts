@@ -13,6 +13,12 @@ import {
   type Theme,
 } from "../lib/themes";
 import { parseError } from "../lib/errors";
+import {
+  ACTION_ORDER,
+  defaultShortcuts,
+  requiredReason,
+  type ShortcutAction,
+} from "../lib/shortcuts";
 
 /** 默认终端字体栈（与 xterm 初始值一致）。 */
 export const DEFAULT_FONT_FAMILY =
@@ -41,6 +47,8 @@ interface SettingsState {
   monitorIntervalSec: number;
   /** 传输队列并发（transfer.concurrency；重启生效，UI 注记） */
   transferConcurrency: number;
+  /** 快捷键映射（P6.13；settings 键 "shortcuts"，JSON 对象） */
+  shortcuts: Record<ShortcutAction, string>;
   /** 是否已完成首次加载（App mount 时调 load） */
   loaded: boolean;
   /** 设置面板是否展开 */
@@ -62,6 +70,8 @@ interface SettingsState {
   /** 采样间隔（秒）：持久化 + 立即同步监控 store（采样中自动重启）。 */
   setMonitorIntervalSec: (n: number) => Promise<void>;
   setTransferConcurrency: (n: number) => Promise<void>;
+  /** 自定义快捷键：校验（必需键拒绝）→ 持久化整份映射。返回错误（成功 null）。 */
+  setShortcut: (action: ShortcutAction, combo: string) => Promise<string | null>;
 }
 
 /** 安全解析设置键中的 JSON（失败 → null）。 */
@@ -91,6 +101,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   fontFamily: DEFAULT_FONT_FAMILY,
   monitorIntervalSec: 3,
   transferConcurrency: 3,
+  shortcuts: defaultShortcuts(),
   loaded: false,
   open: false,
   error: null,
@@ -141,6 +152,19 @@ export const useSettings = create<SettingsState>((set, get) => ({
       const cc = Number(all["transfer.concurrency"]);
       if (Number.isFinite(cc)) {
         patch.transferConcurrency = clamp(cc, CONCURRENCY_RANGE);
+      }
+      // 快捷键映射（P6.13）：逐动作校验，非法/缺失/必需键 → 平台默认
+      const scRaw = parseJson<Record<string, unknown>>(all.shortcuts);
+      if (scRaw && typeof scRaw === "object") {
+        const defs = defaultShortcuts();
+        const merged = { ...defs };
+        for (const action of ACTION_ORDER) {
+          const v = scRaw[action];
+          if (typeof v === "string" && v && !requiredReason(v)) {
+            merged[action] = v;
+          }
+        }
+        patch.shortcuts = merged;
       }
       patch.loaded = true;
       set(patch);
@@ -212,6 +236,16 @@ export const useSettings = create<SettingsState>((set, get) => ({
     set({ transferConcurrency: v });
     const err = await persist("transfer.concurrency", String(v));
     if (err) set({ error: err });
+  },
+
+  setShortcut: async (action, combo) => {
+    const reason = requiredReason(combo);
+    if (reason) return `该组合键被保留：${reason}`;
+    const next = { ...get().shortcuts, [action]: combo };
+    set({ shortcuts: next });
+    const err = await persist("shortcuts", JSON.stringify(next));
+    if (err) set({ error: err });
+    return err;
   },
 }));
 

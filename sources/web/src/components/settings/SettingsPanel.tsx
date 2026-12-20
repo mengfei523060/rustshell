@@ -9,6 +9,15 @@ import { useEffect, useRef, useState } from "react";
 import { save as dialogSave } from "@tauri-apps/plugin-dialog";
 import { useSettings, FONT_SIZE_RANGE, LINE_HEIGHT_RANGE, CONCURRENCY_RANGE, INTERVAL_RANGE, DEFAULT_FONT_FAMILY } from "../../stores/settings";
 import { BUILTIN_THEMES, type Theme } from "../../lib/themes";
+import {
+  ACTION_ORDER,
+  ACTION_LABELS,
+  displayCombo,
+  comboFromEvent,
+  requiredReason,
+  defaultShortcuts,
+  type ShortcutAction,
+} from "../../lib/shortcuts";
 import { logDir, exportLogs } from "../../ipc/client";
 
 export default function SettingsPanel() {
@@ -30,9 +39,43 @@ export default function SettingsPanel() {
   const setFontFamily = useSettings((s) => s.setFontFamily);
   const setMonitorIntervalSec = useSettings((s) => s.setMonitorIntervalSec);
   const setTransferConcurrency = useSettings((s) => s.setTransferConcurrency);
+  const shortcuts = useSettings((s) => s.shortcuts);
+  const setShortcut = useSettings((s) => s.setShortcut);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importErr, setImportErr] = useState<string | null>(null);
+
+  // ---- P6.13 快捷键录制 ----
+  const [recording, setRecording] = useState<ShortcutAction | null>(null);
+  const [scErr, setScErr] = useState<string | null>(null);
+
+  // 录制中：捕获下一次按键（Esc 取消；纯修饰键忽略；必需键拒绝）
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setRecording(null);
+        setScErr(null);
+        return;
+      }
+      const combo = comboFromEvent(e);
+      if (!combo) return; // 纯修饰键：继续等
+      const reason = requiredReason(combo);
+      if (reason) {
+        setScErr(`该组合键被保留：${reason}`);
+        return;
+      }
+      void setShortcut(recording, combo).then((err) => {
+        if (err) setScErr(err);
+        else setScErr(null);
+      });
+      setRecording(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [recording, setShortcut]);
 
   // ---- P6.8 日志导出 ----
   const [logPath, setLogPath] = useState<string | null>(null);
@@ -238,6 +281,44 @@ export default function SettingsPanel() {
             />
             <em>{transferConcurrency}</em>
           </label>
+        </section>
+
+        {/* ---- 快捷键（P6.13）---- */}
+        <section className="settings-section">
+          <h4>快捷键</h4>
+          {ACTION_ORDER.map((action) => (
+            <div className="settings-row" key={action}>
+              <span>{ACTION_LABELS[action]}</span>
+              <button
+                className={`tool-btn shortcut-btn${recording === action ? " recording" : ""}`}
+                title={
+                  recording === action
+                    ? "按下新组合键（Esc 取消）"
+                    : "点击录制新组合键"
+                }
+                onClick={() => {
+                  setScErr(null);
+                  setRecording(recording === action ? null : action);
+                }}
+              >
+                {recording === action ? "按下组合键…" : displayCombo(shortcuts[action])}
+              </button>
+              <button
+                className="tool-btn"
+                title="恢复默认绑定"
+                onClick={() => {
+                  void setShortcut(action, defaultShortcuts()[action]);
+                  setScErr(null);
+                }}
+              >
+                重置
+              </button>
+            </div>
+          ))}
+          {scErr && <p className="settings-error">{scErr}</p>}
+          <p className="settings-hint">
+            复制/粘贴/Ctrl+C 等系统保留组合键不可绑定；录制时按 Esc 取消。
+          </p>
         </section>
 
         {/* ---- 日志（P6.8）---- */}

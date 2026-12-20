@@ -13,7 +13,22 @@ mod state;
 mod store;
 mod templates;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager, WindowEvent};
+
+/// P6.12 关窗确认：前端确认「断开并退出」后解除关闭拦截
+/// （on_window_event 拦截 CloseRequested；置位后窗口关闭放行）。
+static FORCE_CLOSE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// P6.12 关窗确认（前端已确认断开并退出）：解除拦截并退出应用。
+#[tauri::command]
+fn confirm_close(app: tauri::AppHandle) {
+    FORCE_CLOSE.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.close();
+    }
+    app.exit(0);
+}
 
 /// 应用信息（P0 步骤 0.4：IPC 往返测试，验证 invoke + serde 链路）
 #[derive(serde::Serialize)]
@@ -39,6 +54,43 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // P6.11 单实例强制：再次启动时不新开窗口，回调里拉起并聚焦已有主窗口
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        // P6.12 关窗行为：有活动连接 → 拦截并让前端确认（断开并退出）；
+        // 无连接 → 最小化到托盘（隐藏窗口）而非销毁。
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                use std::sync::atomic::Ordering;
+                if FORCE_CLOSE.load(Ordering::Relaxed) {
+                    return;
+                }
+                api.prevent_close();
+                let mgr = window.state::<crate::ssh::manager::SessionManager>();
+                let active = mgr
+                    .states_snapshot()
+                    .values()
+                    .filter(|s| {
+                        matches!(
+                            s,
+                            crate::ssh::manager::ConnState::Connecting
+                                | crate::ssh::manager::ConnState::Authenticated
+                                | crate::ssh::manager::ConnState::Ready
+                                | crate::ssh::manager::ConnState::Reconnecting { .. }
+                        )
+                    })
+                    .count();
+                if active > 0 {
+                    let _ = window.emit("rustshell://close-request", active as u32);
+                } else if let Some(w) = window.app_handle().get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
+        })
         .setup(|app| {
             // P6.3：传输并发上限（从设置读取，见下方 db_result Ok 分支；
             // DB 不可用时保持默认 MAX_CONCURRENT）
@@ -142,10 +194,65 @@ pub fn run() {
             app.manage(std::sync::Arc::new(monitor::sampler::Sampler::default()));
             // P3.5：ping 管理器（Arc 共享给 ping task 与 IPC 命令）
             app.manage(std::sync::Arc::new(netdiag::ping::PingManager::default()));
+
+            // P6.12 系统托盘（macOS 菜单栏）：点击切换显隐；菜单提供显示 + 退出
+            {
+                use tauri::menu::{MenuBuilder, MenuItemBuilder};
+                use tauri::tray::{TrayIconBuilder, TrayIconEvent};
+                let show_item =
+                    MenuItemBuilder::with_id("show-main", "显示主窗口").build(app)?;
+                let quit_item = MenuItemBuilder::with_id("quit", "退出 RustShell").build(app)?;
+                let menu = MenuBuilder::new(app)
+                    .items(&[&show_item, &quit_item])
+                    .build()?;
+                let icon = app
+                    .default_window_icon()
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))
+                            .expect("托盘图标加载失败")
+                    });
+                // macOS：模板图标（菜单栏单色自适应深浅模式）；其余平台常规图标
+                let mut tray = TrayIconBuilder::new()
+                    .tooltip("RustShell")
+                    .menu(&menu);
+                tray = if cfg!(target_os = "macos") {
+                    tray.icon_templated(icon)
+                } else {
+                    tray.icon(icon)
+                };
+                let _tray = tray
+                    .on_menu_event(|app, event| match event.id().as_ref() {
+                        "show-main" => {
+                            if let Some(w) = app.get_webview_window("main") {
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
+                        }
+                        "quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click { .. } = event {
+                            let app = tray.app_handle();
+                            if let Some(w) = app.get_webview_window("main") {
+                                if w.is_visible().unwrap_or(false) {
+                                    let _ = w.hide();
+                                } else {
+                                    let _ = w.show();
+                                    let _ = w.set_focus();
+                                }
+                            }
+                        }
+                    })
+                    .build(app)?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
+            // P6.12 关窗确认（有活动连接时前端确认后退出）
+            confirm_close,
             // P1.2 会话树
             ipc::sessions::list_sessions,
             ipc::sessions::list_groups,
@@ -233,6 +340,15 @@ pub fn run() {
             ipc::commands::batch_exec,
             ipc::commands::run_template
         ])
-        .run(tauri::generate_context!())
-        .expect("RustShell 运行失败");
+        .build(tauri::generate_context!())
+        .expect("RustShell 构建失败")
+        .run(|handle, event| {
+            // macOS Dock 重新激活（窗口隐藏到托盘后点 Dock）：恢复显示主窗口
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            }
+        });
 }

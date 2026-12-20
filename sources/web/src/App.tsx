@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { appInfo, TRANSFER_EVENT, type AppInfo, type ProgressEvent } from "./ipc/client";
+import { confirm as dialogConfirm } from "@tauri-apps/plugin-dialog";
+import {
+  appInfo,
+  TRANSFER_EVENT,
+  CLOSE_REQUEST_EVENT,
+  confirmClose,
+  type AppInfo,
+  type ProgressEvent,
+} from "./ipc/client";
 import SessionTree from "./components/session/SessionTree";
 import TerminalView from "./components/terminal/TerminalView";
 import FileBrowser from "./components/files/FileBrowser";
@@ -22,6 +30,7 @@ import { usePing } from "./stores/ping";
 import { useCommands } from "./stores/commands";
 import { useSettings } from "./stores/settings";
 import { STATUS_TEXT } from "./lib/bridge";
+import { dispatchShortcut, registerShortcutHandler } from "./lib/shortcuts";
 import "./styles.css";
 
 // 四区布局（PLAN §2.4）：Sidebar（会话树 P1.2）│ TabBar（终端标签 P1.6）│ 工作区 │ StatusBar。
@@ -89,6 +98,29 @@ export default function App() {
     void bindFiles(activeId);
   }, [activeId, bindFiles]);
 
+  // P6.12 关窗确认：有活动连接时用户关窗 → 后端拦截并发出请求 →
+  // 弹确认「断开并退出」；确认则后端解除拦截退出，取消则窗口保持。
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listen<number>(CLOSE_REQUEST_EVENT, (e) => {
+      const n = e.payload;
+      void dialogConfirm(
+        `有 ${n} 个活动连接，关闭将断开它们并退出 RustShell。\n确定关闭吗？`,
+        { title: "关闭 RustShell", kind: "warning" },
+      ).then((ok) => {
+        if (ok) void confirmClose();
+      });
+    }).then((f) => {
+      if (disposed) f();
+      else unlisten = f;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   // P3.5：ping 生命周期绑定终端标签页（标签开 → 启动持续 ping，标签关 → 停止；
   // sync 幂等：集合对齐，新增启动、移除停止）。会话树节点据此渲染 RTT 徽标。
   useEffect(() => {
@@ -110,6 +142,37 @@ export default function App() {
     }
     if (m.status === "sampling") void m.start(activeId);
   }, [activeId, active]);
+
+  // P6.13 快捷键系统：App 级 window keydown 分发（组合键可在设置中心自定义，
+  // 必需键保留不可绑定）；标签动作处理器在此注册，终端搜索由 TerminalView 注册。
+  useEffect(() => {
+    const offs = [
+      registerShortcutHandler("closeTab", () => {
+        const st = useTerminals.getState();
+        if (st.activeId) void st.closeTab(st.activeId);
+      }),
+      registerShortcutHandler("nextTab", () => {
+        const st = useTerminals.getState();
+        if (st.tabs.length < 2 || !st.activeId) return;
+        const i = st.tabs.findIndex((t) => t.sessionId === st.activeId);
+        if (i >= 0) st.setActive(st.tabs[(i + 1) % st.tabs.length].sessionId);
+      }),
+      registerShortcutHandler("prevTab", () => {
+        const st = useTerminals.getState();
+        if (st.tabs.length < 2 || !st.activeId) return;
+        const i = st.tabs.findIndex((t) => t.sessionId === st.activeId);
+        if (i >= 0) st.setActive(st.tabs[(i - 1 + st.tabs.length) % st.tabs.length].sessionId);
+      }),
+    ];
+    const onKey = (e: KeyboardEvent) => {
+      dispatchShortcut(e, useSettings.getState().shortcuts);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      offs.forEach((off) => off());
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
 
   // 文件面板布局（P2.7）：打开时终端/文件垂直分屏（SplitPane 可拖比例+持久化），
   // 关闭时工作区独占。workspace 内容两处复用，提取为变量。

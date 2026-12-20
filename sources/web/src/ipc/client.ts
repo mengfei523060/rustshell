@@ -617,3 +617,11 @@ export const logDir = () => invoke<string>("log_dir");
 /** 一键导出最新日志到用户选择路径（保存框选出的）。 */
 export const exportLogs = (savePath: string) =>
   invoke<string>("export_logs", { savePath });
+
+// ---- P6.12 关窗确认 ----
+
+/** 关窗请求事件名（有活动连接时后端拦截关窗并发出；payload = 活动连接数）。 */
+export const CLOSE_REQUEST_EVENT = "rustshell://close-request";
+
+/** 关窗确认：前端已确认「断开并退出」，后端解除拦截并退出应用。 */
+export const confirmClose = () => invoke<void>("confirm_close");

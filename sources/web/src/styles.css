@@ -2263,3 +2263,64 @@ body {
   margin-top: 4px;
 }
 .sc-start { padding: 1px 8px; font-size: 11px; }
+
+/* ---- P6.13 快捷键设置（录制按钮 + 提示） ---- */
+.shortcut-btn { min-width: 120px; font-variant-numeric: tabular-nums; }
+.shortcut-btn.recording {
+  border-color: var(--accent, #89b4fa);
+  color: var(--accent, #89b4fa);
+  animation: sc-pulse 1.2s ease-in-out infinite;
+}
+@keyframes sc-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.settings-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--fg-dim, #9399b2);
+}
+
+/* ---- P6.14 终端内搜索条（浮于终端右上） ---- */
+.term-search {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background: var(--panel, #1e1e2e);
+  border: 1px solid var(--border, #45475a);
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.term-search input {
+  width: 160px;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--fg, #cdd6f4);
+  background: var(--bg, #11111b);
+  border: 1px solid var(--border, #45475a);
+  border-radius: 6px;
+  outline: none;
+}
+.term-search input:focus { border-color: var(--accent, #89b4fa); }
+.term-search-count {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-dim, #9399b2);
+}
+.term-search button {
+  padding: 2px 7px;
+  font-size: 12px;
+  color: var(--fg, #cdd6f4);
+  background: transparent;
+  border: 1px solid var(--border, #45475a);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.term-search button:hover { border-color: var(--accent, #89b4fa); color: var(--accent, #89b4fa); }

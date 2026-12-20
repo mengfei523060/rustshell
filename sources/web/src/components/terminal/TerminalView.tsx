@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
 import { pendingHostKey, termOpen, termResize, sessionState } from "../../ipc/client";
@@ -24,6 +25,7 @@ import {
 import { useTerminals } from "../../stores/terminals";
 import { useSettings } from "../../stores/settings";
 import { toXtermTheme } from "../../lib/themes";
+import { matchCombo, requiredReason } from "../../lib/shortcuts";
 
 export default function TerminalView({ sessionId }: { sessionId: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -37,6 +39,15 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
   /** P6.2：终端实例引用（设置联动 setOptions 用） */
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  /** P6.14：终端内搜索（SearchAddon + 浮层搜索条） */
+  const searchRef = useRef<SearchAddon | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResult, setSearchResult] = useState<{
+    resultCount: number;
+    index: number;
+  } | null>(null);
 
   // P6.2/P6.3：主题与字体设置（创建时用初值；变更经下方 effect 联动，不重建终端）
   const theme = useSettings((s) => s.theme);
@@ -81,6 +92,13 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
     const fit = new FitAddon();
     fitRef.current = fit;
     term.loadAddon(fit);
+    // P6.14：终端内搜索（装饰高亮 + 结果计数回调）
+    const search = new SearchAddon();
+    term.loadAddon(search);
+    searchRef.current = search;
+    const searchDisp = search.onDidChangeResults((r) =>
+      setSearchResult({ resultCount: r.resultCount, index: r.resultIndex }),
+    );
     term.open(container);
     try {
       fit.fit();
@@ -189,12 +207,37 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
       ro.disconnect();
       dataDisp.dispose();
       resizeDisp.dispose();
+      searchDisp.dispose();
       void unlisten?.();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
+      searchRef.current = null;
     };
   }, [sessionId, setStatusStore, setCwdStore]);
+
+  // P6.14：搜索快捷键（仅活动标签生效；组合键可在设置中心自定义，必需键保留）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (useTerminals.getState().activeId !== sessionId) return;
+      const combo = useSettings.getState().shortcuts.terminalSearch;
+      if (!combo || requiredReason(combo) || !matchCombo(e, combo)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSearchOpen(true);
+      requestAnimationFrame(() => searchInputRef.current?.select());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sessionId]);
+
+  /** 关闭搜索条：清查询/计数/终端装饰高亮。 */
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchResult(null);
+    searchRef.current?.clearDecorations();
+  };
 
   return (
     <div className="terminal-wrap">
@@ -210,6 +253,58 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
         </div>
       )}
       <div className="terminal-host" ref={containerRef} />
+      {searchOpen && (
+        <div className="term-search">
+          <input
+            ref={searchInputRef}
+            value={searchQuery}
+            placeholder="搜索…"
+            spellCheck={false}
+            onChange={(e) => {
+              const q = e.target.value;
+              setSearchQuery(q);
+              if (q) searchRef.current?.findNext(q);
+              else {
+                setSearchResult(null);
+                searchRef.current?.clearDecorations();
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (!searchQuery) return;
+                if (e.shiftKey) searchRef.current?.findPrevious(searchQuery);
+                else searchRef.current?.findNext(searchQuery);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                closeSearch();
+              }
+            }}
+          />
+          <span className="term-search-count">
+            {searchQuery
+              ? searchResult
+                ? `${searchResult.index + 1}/${searchResult.resultCount}`
+                : "0/0"
+              : ""}
+          </span>
+          <button
+            title="上一个（Shift+Enter）"
+            onClick={() => searchQuery && searchRef.current?.findPrevious(searchQuery)}
+          >
+            ↑
+          </button>
+          <button
+            title="下一个（Enter）"
+            onClick={() => searchQuery && searchRef.current?.findNext(searchQuery)}
+          >
+            ↓
+          </button>
+          <button title="关闭（Esc）" onClick={closeSearch}>
+            ×
+          </button>
+        </div>
+      )}
       {hkPrompt && (
         <HostKeyConfirmDialog
           prompt={hkPrompt}
