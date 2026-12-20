@@ -310,6 +310,258 @@ pub fn set_setting(conn: &Connection, k: &str, v: &str) -> Result<()> {
     Ok(())
 }
 
+// ---- P4 命令系统（v2 迁移：templates / quick_cmds / history，PLAN §2.6/§3.8）----
+
+/// 命令模板行：body 含 `{占位符}`，params_json 定义占位符列表（名称/默认值/是否必填）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Template {
+    pub id: String,
+    pub name: String,
+    pub body: String,
+    pub params_json: Option<String>,
+}
+
+/// 模板创建/更新输入（id 为 None 时新建）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateInput {
+    pub id: Option<String>,
+    pub name: String,
+    pub body: String,
+    pub params_json: Option<String>,
+}
+
+/// 快捷命令行。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickCmd {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub sort_order: i64,
+}
+
+/// 快捷命令创建/更新输入（id 为 None 时新建；新建排末尾）。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickCmdInput {
+    pub id: Option<String>,
+    pub title: String,
+    pub body: String,
+}
+
+/// 历史命令行。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryItem {
+    pub id: i64,
+    pub session_id: Option<String>,
+    pub cmd: String,
+    pub ts: i64,
+}
+
+fn row_to_history(row: &rusqlite::Row) -> rusqlite::Result<HistoryItem> {
+    Ok(HistoryItem {
+        id: row.get("id")?,
+        session_id: row.get("session_id")?,
+        cmd: row.get("cmd")?,
+        ts: row.get("ts")?,
+    })
+}
+
+// ---- templates ----
+
+pub fn list_templates(conn: &Connection) -> Result<Vec<Template>> {
+    let mut stmt =
+        conn.prepare("SELECT id, name, body, params_json FROM templates ORDER BY name")?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(Template {
+                id: r.get("id")?,
+                name: r.get("name")?,
+                body: r.get("body")?,
+                params_json: r.get("params_json")?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// upsert：id 存在则更新，否则新建。返回落库后的行。
+pub fn save_template(conn: &Connection, input: &TemplateInput) -> Result<Template> {
+    let name = input.name.trim();
+    anyhow::ensure!(!name.is_empty(), "模板名称不能为空");
+    let id = input
+        .id
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    conn.execute(
+        "INSERT INTO templates (id, name, body, params_json) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(id) DO UPDATE SET name = excluded.name, body = excluded.body, params_json = excluded.params_json",
+        params![id, name, input.body, input.params_json],
+    )?;
+    Ok(Template {
+        id,
+        name: name.to_string(),
+        body: input.body.clone(),
+        params_json: input.params_json.clone(),
+    })
+}
+
+pub fn delete_template(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM templates WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+// ---- quick_cmds ----
+
+pub fn list_quick(conn: &Connection) -> Result<Vec<QuickCmd>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, title, body, sort_order FROM quick_cmds ORDER BY sort_order, title",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(QuickCmd {
+                id: r.get("id")?,
+                title: r.get("title")?,
+                body: r.get("body")?,
+                sort_order: r.get("sort_order")?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// upsert：id 存在则更新（保留 sort_order），否则新建（排末尾）。
+pub fn save_quick(conn: &Connection, input: &QuickCmdInput) -> Result<QuickCmd> {
+    let title = input.title.trim();
+    anyhow::ensure!(!title.is_empty(), "快捷命令标题不能为空");
+    match &input.id {
+        Some(id) if !id.trim().is_empty() => {
+            conn.execute(
+                "UPDATE quick_cmds SET title = ?1, body = ?2 WHERE id = ?3",
+                params![title, input.body, id],
+            )?;
+            let order: i64 = conn.query_row(
+                "SELECT sort_order FROM quick_cmds WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )?;
+            Ok(QuickCmd {
+                id: id.clone(),
+                title: title.to_string(),
+                body: input.body.clone(),
+                sort_order: order,
+            })
+        }
+        _ => {
+            let id = uuid::Uuid::new_v4().to_string();
+            let max_order: i64 = conn.query_row(
+                "SELECT COALESCE(MAX(sort_order), -1) FROM quick_cmds",
+                [],
+                |r| r.get(0),
+            )?;
+            conn.execute(
+                "INSERT INTO quick_cmds (id, title, body, sort_order) VALUES (?1, ?2, ?3, ?4)",
+                params![id, title, input.body, max_order + 1],
+            )?;
+            Ok(QuickCmd {
+                id,
+                title: title.to_string(),
+                body: input.body.clone(),
+                sort_order: max_order + 1,
+            })
+        }
+    }
+}
+
+pub fn delete_quick(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute("DELETE FROM quick_cmds WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+#[allow(dead_code)] // P4.5 快捷命令拖拽排序将用
+pub fn reorder_quick(conn: &Connection, ids: &[String]) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for (i, id) in ids.iter().enumerate() {
+        tx.execute(
+            "UPDATE quick_cmds SET sort_order = ?1 WHERE id = ?2",
+            params![i as i64, id],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+// ---- history ----
+
+/// 全局容量上限：超出后删除最旧条目（防无限增长）。
+const HISTORY_CAP: i64 = 10_000;
+
+/// 入库一条历史命令。空命令忽略；与该会话（或全局）最近一条相同则去重不插。
+pub fn add_history(conn: &Connection, session_id: Option<&str>, cmd: &str) -> Result<()> {
+    let cmd = cmd.trim();
+    if cmd.is_empty() {
+        return Ok(());
+    }
+    // 去重：同作用域最近一条完全相同 → 跳过（`IS ?1` 兼容 NULL）
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT cmd FROM history WHERE session_id IS ?1 ORDER BY ts DESC, id DESC LIMIT 1",
+            params![session_id],
+            |r| r.get(0),
+        )
+        .ok();
+    if last.as_deref() == Some(cmd) {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO history (session_id, cmd, ts) VALUES (?1, ?2, ?3)",
+        params![session_id, cmd, now_millis()],
+    )?;
+    // 容量 safeguard
+    let count: i64 = conn.query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))?;
+    if count > HISTORY_CAP {
+        conn.execute(
+            "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT ?1)",
+            params![HISTORY_CAP],
+        )?;
+    }
+    Ok(())
+}
+
+/// 查询历史。session_id 为 Some 时返回「该会话 + 全局（session_id IS NULL）」，
+/// 否则全部；按时间倒序，limit clamp 1..=500。
+pub fn list_history(conn: &Connection, session_id: Option<&str>, limit: i64) -> Result<Vec<HistoryItem>> {
+    let limit = limit.clamp(1, 500);
+    let mut out = Vec::new();
+    match session_id {
+        Some(sid) => {
+            let mut stmt = conn.prepare(
+                "SELECT id, session_id, cmd, ts FROM history
+                 WHERE session_id = ?1 OR session_id IS NULL
+                 ORDER BY ts DESC, id DESC LIMIT ?2",
+            )?;
+            let mut rows = stmt.query(params![sid, limit])?;
+            while let Some(row) = rows.next()? {
+                out.push(row_to_history(row)?);
+            }
+        }
+        None => {
+            let mut stmt = conn.prepare(
+                "SELECT id, session_id, cmd, ts FROM history ORDER BY ts DESC, id DESC LIMIT ?1",
+            )?;
+            let mut rows = stmt.query(params![limit])?;
+            while let Some(row) = rows.next()? {
+                out.push(row_to_history(row)?);
+            }
+        }
+    }
+    Ok(out)
+}
+
 // ---- 单元测试（PLAN P1.1 验收：DAO CRUD/排序/分组）----
 
 #[cfg(test)]
@@ -450,5 +702,143 @@ mod tests {
             db.with(|c| get_setting(c, "k")).await.unwrap().as_deref(),
             Some("v")
         );
+    }
+
+    // ---- P4 命令系统 DAO ----
+
+    #[test]
+    fn template_crud_and_upsert() {
+        let conn = mem();
+        let t = save_template(
+            &conn,
+            &TemplateInput {
+                id: None,
+                name: "查看磁盘".into(),
+                body: "df -h {mount}".into(),
+                params_json: Some(r#"[{"name":"mount","default":"/"}]"#.into()),
+            },
+        )
+        .unwrap();
+        assert!(!t.id.is_empty());
+        assert_eq!(list_templates(&conn).unwrap().len(), 1);
+
+        // upsert：同 id 更新
+        let t2 = save_template(
+            &conn,
+            &TemplateInput {
+                id: Some(t.id.clone()),
+                name: "查看磁盘(改)".into(),
+                body: "df -h {mount} -i".into(),
+                params_json: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(t2.id, t.id, "同 id 应更新而非新建");
+        assert_eq!(list_templates(&conn).unwrap().len(), 1);
+        let got = list_templates(&conn).unwrap().remove(0);
+        assert_eq!(got.name, "查看磁盘(改)");
+        assert_eq!(got.body, "df -h {mount} -i");
+
+        delete_template(&conn, &t.id).unwrap();
+        assert!(list_templates(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn template_empty_name_rejected() {
+        let conn = mem();
+        let e = save_template(
+            &conn,
+            &TemplateInput {
+                id: None,
+                name: "   ".into(),
+                body: "x".into(),
+                params_json: None,
+            },
+        )
+        .unwrap_err();
+        assert!(format!("{e:#}").contains("名称"));
+    }
+
+    #[test]
+    fn quick_cmd_crud_and_order() {
+        let conn = mem();
+        let a = save_quick(
+            &conn,
+            &QuickCmdInput {
+                id: None,
+                title: "top".into(),
+                body: "top -b -n1".into(),
+            },
+        )
+        .unwrap();
+        let b = save_quick(
+            &conn,
+            &QuickCmdInput {
+                id: None,
+                title: "free".into(),
+                body: "free -m".into(),
+            },
+        )
+        .unwrap();
+        assert!(b.sort_order > a.sort_order, "新建应排末尾");
+
+        // 更新保留 sort_order
+        let a2 = save_quick(
+            &conn,
+            &QuickCmdInput {
+                id: Some(a.id.clone()),
+                title: "top(改)".into(),
+                body: "top".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(a2.sort_order, a.sort_order);
+
+        // 重排
+        reorder_quick(&conn, &[b.id.clone(), a.id.clone()]).unwrap();
+        let list = list_quick(&conn).unwrap();
+        assert_eq!(list[0].id, b.id);
+        assert_eq!(list[1].id, a.id);
+
+        delete_quick(&conn, &a.id).unwrap();
+        assert_eq!(list_quick(&conn).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn history_add_dedup_and_scope() {
+        let conn = mem();
+        add_history(&conn, Some("s1"), "df -h").unwrap();
+        add_history(&conn, Some("s1"), "df -h").unwrap(); // 同会话最近相同 → 去重
+        add_history(&conn, Some("s2"), "df -h").unwrap(); // 不同作用域 → 保留
+        add_history(&conn, None, "uptime").unwrap(); // 全局
+        add_history(&conn, Some("s1"), "   ").unwrap(); // 空命令忽略
+
+        let h = list_history(&conn, None, 100).unwrap();
+        assert_eq!(h.len(), 3, "s1 重复去重、空命令忽略后应剩 3 条");
+
+        // s1 视角：自己的 + 全局（NULL）；ts 为秒级，同秒内按 id 倒序
+        let h1 = list_history(&conn, Some("s1"), 100).unwrap();
+        assert_eq!(h1.len(), 2);
+        assert_eq!(h1[0].cmd, "uptime"); // 后插入（id 更大）者在前
+        assert_eq!(h1[1].cmd, "df -h");
+
+        // limit 生效
+        assert_eq!(list_history(&conn, None, 2).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn history_cap_prunes_oldest() {
+        let conn = mem();
+        for i in 0..(HISTORY_CAP + 50) {
+            add_history(&conn, None, &format!("cmd{i}")).unwrap();
+        }
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, HISTORY_CAP);
+        // 最旧的 cmd0 已被逐出，最新的保留
+        let h = list_history(&conn, None, HISTORY_CAP as i64).unwrap();
+        assert_eq!(h[0].cmd, format!("cmd{}", HISTORY_CAP + 49));
+        assert!(h.iter().all(|x| x.cmd != "cmd0"));
     }
 }

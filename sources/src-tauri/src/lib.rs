@@ -175,7 +175,17 @@ pub fn run() {
             // P3.5 网络诊断（PLAN §2.5：Channel<PingEvent> 推送）
             ipc::netdiag::ping_start,
             ipc::netdiag::ping_stop,
-            ipc::netdiag::traceroute_once
+            ipc::netdiag::traceroute_once,
+            // P4 命令系统（PLAN §2.5：模板/快捷命令 CRUD、批量执行、历史）
+            ipc::commands::list_templates,
+            ipc::commands::save_template,
+            ipc::commands::delete_template,
+            ipc::commands::list_quick,
+            ipc::commands::save_quick,
+            ipc::commands::delete_quick,
+            ipc::commands::list_history,
+            ipc::commands::batch_exec,
+            ipc::commands::run_template
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

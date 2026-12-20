@@ -91,4 +91,57 @@ impl Db {
         let v = v.to_string();
         self.with(move |c| dao::set_setting(c, &k, &v)).await
     }
+
+    // ---- P4 命令系统（templates / quick_cmds / history）----
+
+    pub async fn list_templates(&self) -> anyhow::Result<Vec<dao::Template>> {
+        self.with(|c| dao::list_templates(c)).await
+    }
+
+    pub async fn save_template(&self, input: &dao::TemplateInput) -> anyhow::Result<dao::Template> {
+        let input = input.clone();
+        self.with(move |c| dao::save_template(c, &input)).await
+    }
+
+    pub async fn delete_template(&self, id: &str) -> anyhow::Result<()> {
+        let id = id.to_string();
+        self.with(move |c| dao::delete_template(c, &id)).await
+    }
+
+    pub async fn list_quick(&self) -> anyhow::Result<Vec<dao::QuickCmd>> {
+        self.with(|c| dao::list_quick(c)).await
+    }
+
+    pub async fn save_quick(&self, input: &dao::QuickCmdInput) -> anyhow::Result<dao::QuickCmd> {
+        let input = input.clone();
+        self.with(move |c| dao::save_quick(c, &input)).await
+    }
+
+    pub async fn delete_quick(&self, id: &str) -> anyhow::Result<()> {
+        let id = id.to_string();
+        self.with(move |c| dao::delete_quick(c, &id)).await
+    }
+
+    #[allow(dead_code)] // P4.5 快捷命令拖拽排序将用
+    pub async fn reorder_quick(&self, ids: &[String]) -> anyhow::Result<()> {
+        let ids = ids.to_vec();
+        self.with(move |c| dao::reorder_quick(c, &ids)).await
+    }
+
+    pub async fn add_history(&self, session_id: Option<&str>, cmd: &str) -> anyhow::Result<()> {
+        let session_id = session_id.map(|s| s.to_string());
+        let cmd = cmd.to_string();
+        self.with(move |c| dao::add_history(c, session_id.as_deref(), &cmd))
+            .await
+    }
+
+    pub async fn list_history(
+        &self,
+        session_id: Option<&str>,
+        limit: i64,
+    ) -> anyhow::Result<Vec<dao::HistoryItem>> {
+        let session_id = session_id.map(|s| s.to_string());
+        self.with(move |c| dao::list_history(c, session_id.as_deref(), limit))
+            .await
+    }
 }

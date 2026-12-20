@@ -46,6 +46,31 @@ CREATE TABLE settings (
   v TEXT NOT NULL
 );
 "#,
+    // v2（P4，PLAN §2.6）：命令系统三表——模板 / 快捷命令 / 历史。
+    r#"
+CREATE TABLE templates (
+  id          TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  params_json TEXT
+);
+
+CREATE TABLE quick_cmds (
+  id         TEXT PRIMARY KEY,
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  sort_order INTEGER DEFAULT 0
+);
+
+CREATE TABLE history (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT,
+  cmd        TEXT NOT NULL,
+  ts         INTEGER NOT NULL
+);
+
+CREATE INDEX idx_history_session ON history(session_id, ts DESC);
+"#,
 ];
 
 /// 当前程序支持的迁移版本数（测试与诊断用）。
