@@ -22,9 +22,9 @@
 
 | 阶段 | 状态 | 进度 |
 |---|---|---|
-| P0 环境与骨架 | 🚧 进行中 | 4/6（0.5 CI 待远端；0.6 spike 成功路径待密码） |
+| P0 环境与骨架 | 🚧 进行中 | 5/6（0.5 CI 待远端仓库；0.6 spike 成功路径已实测 ✅） |
 | P1 会话+SSH+终端 MVP | ✅ 代码完成 | 8/8（端到端验证待登录实测） |
-| P2 SFTP 文件管理 | 🚧 进行中 | 7/8（2.8 吞吐基准待实测） |
+| P2 SFTP 文件管理 | ✅ 代码完成 | 8/8（2.8 吞吐基准已实测：114.03 MB/s 反超 scp，无需分片） |
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
 | P4 命令系统 | ✅ 代码完成 | 6/6（运行时验收 M4 待 GUI/B1） |
 | P5 编辑器与传输完善 | ✅ 完成 | 4/4（5.1–5.4 全部完成） |
@@ -34,7 +34,7 @@
 
 | # | 项 | 影响 | 状态 |
 |---|---|---|---|
-| B1 | 无真实 SSH 测试服务器：本机 sshd 未开（22 端口关闭）、无 docker | 0.6 spike 无法实跑；P1/P2 集成测试同样受影响 | ✅ 已解除（2026-12-20 用户开启本机「远程登录」，127.0.0.1:22 可达；spike 用本机账号 dream 实测） |
+| B1 | 无真实 SSH 测试服务器：本机 sshd 未开（22 端口关闭）、无 docker | 0.6 spike 无法实跑；P1/P2 集成测试同样受影响 | ✅ 已解除（2026-12-20 先开启本机「远程登录」实测 spike 失败路径；16:50 用户提供测试服务器 192.168.10.196:22 账号 dream2——spike 成功路径/终端吞吐/SFTP 基准/e2e 密码认证+SFTP 往返全部实测通过） |
 
 ## 分步记录
 
@@ -55,11 +55,16 @@
 - ✅ **0.3 后端模块骨架 + tracing**（10:53–11:06）：按 PLAN §2.3 建 21 个模块占位（ipc×8、ssh×3、sftp×3、monitor×3、netdiag×2、store×2）+ state/error/creds/templates/integration；tracing 写应用日志目录。`cargo check --all-targets` 通过 ✅
 - 🚧 **0.4 四区布局 + IPC 往返**（10:53–11:10）：App.tsx 四区骨架（Sidebar│TabBar│工作区│StatusBar）暗色样式；`app_info` command 验证 invoke+serde 往返。运行时验证：vite 已起（:1420，pty-1）；首次 `tauri dev --no-dev-server` 编译通过（26s）但应用 panic——会话沙箱禁写 ~/Library，tracing-appender 创建日志目录失败即 panic。✅ 已修：lib.rs 日志初始化改为 app_log_dir + create_dir_all 链式 Result，失败回退 stderr（日志初始化绝不拖垮应用）。重新启动验证中
 - 🚧 **0.5 CI 工作流**（10:53；16:34 补集成测试）：`sources/ci/ci.yml` 三平台矩阵（cargo check + npm build + cargo test）+ **integration job**（docker build/run sshd 容器 + nc 就绪等待 + `cargo test --manifest-path sources/tests/Cargo.toml` + 失败容器日志）已写；check job Linux 依赖补 `libdbus-1-dev/pkg-config`（keyring sync-persistent 需要）。**集成测试 crate `sources/tests/`（rustshell-e2e）已完成**（commit 198d903）：russh 0.66/russh-sftp 4.0 与主程序对齐；4 个 e2e 测试（密码认证+exec / 公钥认证+exec / SFTP 写读比对+元数据+删除 / 错误密码拒绝）；`sshd/Dockerfile`（debian slim + testuser：testpass + 烘焙 ed25519 测试公钥，一次性凭据）+ `docker-compose.yml`（127.0.0.1:2222 只绑回环 + /dev/tcp healthcheck）+ README；`cargo check --all-targets` 通过。**本机无 docker 未实跑，CI 首次运行验证**。激活待远端仓库（尚未配置 GitHub remote）
+  - ✅ **真实服务器实测**（16:52–16:56，192.168.10.196:22 dream2）：`password_auth_and_exec`/`sftp_roundtrip`/`wrong_password_rejected` **3/3 通过**（`key_auth_and_exec` 跳过——烘焙测试密钥仅预置于 docker 容器，真实服务器未配公钥，属预期）；顺带修复测试缺陷：exec 用户名断言硬编码 `testuser` → 改用 `RUSTSHELL_E2E_USER` env（commit 537de0d）。公钥认证路径在 GUI/产品侧可用（ConnectDialog 支持 key 模式），容器 e2e 由 CI 覆盖
 - 🚧 **0.6 russh spike**（10:53–11:06）
   - 按 russh 0.66.2 真实 API 重写；`cargo check` / `cargo build --release` 通过（二进制 `sources/spike/target/release/russh-spike`；遗留 2 个 `mut` 冗余警告）
   - ✅ **失败路径实测**（11:06，本机 127.0.0.1:22 账号 dream）：连接→算法协商（kex=mlkem768x25519-sha256、key=Ed25519、cipher=chacha20-poly1305@openssh.com、mac=hmac-sha2-512-etm@openssh.com）→握手 57ms→空密码被 sshd 拒绝（`AuthResult::Failure` partial_success=false）→错误输出正确
   - ✅ 代码清理（11:09）：cargo fix 修 2 处 `mut` 冗余；stty 调用加 `stderr(null)` 消除非 tty 噪音；release 重建无警告
-  - 🚧 成功路径待用户在终端 pty-2 输入密码实测 check/bench/sftp-bench；`--compat` 老式算法追加 TODO；keyboard-interactive prompt echo=false 隐藏输入未做
+  - ✅ **成功路径实测**（16:52–16:55，测试服务器 192.168.10.196:22，账号 dream2，密码认证——用户提供）：
+    - `check`：协商 kex=mlkem768x25519-sha256、hostkey=Ed25519、cipher=chacha20-poly1305@openssh.com、mac=hmac-sha2-512-etm@openssh.com；握手 33.8ms；认证成功累计 146ms；exec 输出 SPIKE_OK（Linux sky-7900xtx 7.0.0-48-generic Ubuntu x86_64）
+    - `bench` 终端吞吐：100MB cat = 1.00s → **104.88 MB/s**
+    - `sftp-bench` 1GB 下载（256KiB 分块）：9.42s → **114.03 MB/s**
+  - 遗留：`--compat` 老式算法追加实测（需老服务器）；keyboard-interactive prompt echo=false 隐藏输入未做
 
 #### P1 会话+SSH+终端 MVP
 
@@ -196,7 +201,19 @@
   - `App.tsx`：workspace JSX 提取为变量复用——文件面板打开且有激活标签时用 `<SplitPane top={workspace} bottom={<FileBrowser/>}/>`，否则工作区独占；状态栏版本标记更新 P2.7
   - `styles.css`：新增 `.split-pane/.split-top/.split-divider（hover/active 高亮 accent）/.split-bottom` 段；`.file-pane` 由固定 240px 改 flex:1 填充（高度交给 SplitPane）
   - 验证：`tsc --noEmit` + `vite build` 通过 ✅；⏳ 运行时拖拽手感/比例持久化待用户目视（dev 已热更 dist，webview Cmd+R 生效）
-- ⬜ 2.8 SFTP 吞吐基准（1GB 单通道 vs scp 基线，差距>2× 实施并行分片）待 B1 测试服务器；P5 已完成（5.1–5.4）、P6 进行中（6.1/6.2/6.3/6.8/6.9 + 兼容模式开关完成）。步骤清单见 PLAN.md §5（P3 3.1–3.6、P4 4.1–4.6、P5 5.1–5.4、P6 6.1–6.9）；每步开工时在此追加记录。
+- ✅ **2.8 SFTP 吞吐基准**（16:54–16:56，测试服务器 192.168.10.196，1GB 单通道，LAN）：
+
+  | 方式 | 耗时 | 速率 |
+  | --- | --- | --- |
+  | russh-sftp 32KiB 分块（原 transfer.rs） | 16.30s | 65.88 MB/s |
+  | russh-sftp 256KiB 分块（**新 CHUNK**） | 9.42s | **114.03 MB/s** |
+  | 系统 scp（OpenSSH_10.5p1，底层 SFTP） | 10.42s | 98.27 MB/s |
+  | 终端 cat 基线（对照） | 1.00s/100MB | 104.88 MB/s |
+
+  - 判据：32KiB vs scp 差距 1.49× **< 2×** → 无需并行多通道分片（PLAN §344）
+  - 免费优化已实施：`transfer.rs` CHUNK 32→256KiB（114.03 MB/s 反超 scp；内存代价 256KB×并发≤10 可忽略；取消粒度仍由 EMIT_INTERVAL 100ms + cancel 轮询保证）——commit 537de0d，cargo test 142/142
+  - e2e 新增 `RUSTSHELL_E2E_BENCH=1` 门控 `bench_sftp_1g_download`（256KiB 与产品同步）；基准后服务器 /tmp（tmpfs 61G）与本地 1GB 测试文件均已清理
+  - ⚠️ scp 基线说明：OpenSSH 9+ 的 scp 默认走 SFTP 协议（`-O` 才是遗留 SCP 协议），故本对比为「russh-sftp vs 系统 SFTP 客户端」。P5 已完成（5.1–5.4）、P6 代码完成（6.1/6.2/6.3/6.5/6.8/6.9 + 兼容模式开关；6.4/6.7 PLAN 延后、6.6 需证书）。步骤清单见 PLAN.md §5；每步开工时在此追加记录。
 
 ## P3 监控与网络诊断
 
@@ -335,7 +352,7 @@
   - v3 迁移：`ALTER TABLE sessions ADD COLUMN insecure_compat INTEGER NOT NULL DEFAULT 0`（老会话自动 false）
   - 全链路：`dao::Session/SessionInput += insecure_compat`（COLS/INSERT ?10/UPDATE ?10）→ `ipc::SessionDraft/TestDraft` → `manager.rs` `do_connect` 签名加参 + `connect`/`do_open_sftp`/`test` 三路传参（终端/SFTP 数据连接/探测同一开关）→ 前端 `Session/SessionDraft/TestDraft` 类型 + `ConnectDialog` FormState/emptyForm/fromSession/testDraft/persist + 「兼容模式」复选框
   - ⏳ 真实老服务器协商实测待 B1（CentOS 7 时代）
-- ✅ **6.5 打包（.app 产物）**（16:34 重建，含全部 P6 代码；build_app.sh 改 `--bundles app`）
+- ✅ **6.5 打包（.app 产物）**（16:34 重建含全部 P6 代码；**16:58 再重建含 2.8 CHUNK 优化**，11.04 MiB；build_app.sh 改 `--bundles app`）
   - `RustShell.app` 已重建至 rustshell 根目录（11.0 MiB，16:34）——含 6.1 代理/6.2 主题/6.3 设置中心/6.8 日志/兼容模式开关全部代码；v0.1.0、图标齐全
   - **build_app.sh 改 `--bundles app`**：DMG 需 hdiutil（沙箱内 `hdiutil create failed - 操作不被允许`），CI/沙箱外可改回 `--bundles dmg,app`
   - ⏳ DMG 格式待沙箱外 hdiutil 权限（或用户终端自行 `hdiutil create`）
