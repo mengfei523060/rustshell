@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Session } from "../../ipc/client";
 import { useSessions } from "../../stores/sessions";
 import { useTerminals } from "../../stores/terminals";
+import { usePing } from "../../stores/ping";
 import ConnectDialog from "./ConnectDialog";
 
 type MenuTarget =
@@ -40,6 +41,8 @@ export default function SessionTree() {
   const { sessions, groups, loading, error, load, removeSession, removeGroup, reorder, reorderGroups, saveSession, saveGroup } =
     useSessions();
   const openTab = useTerminals((s) => s.openTab);
+  const pings = usePing((s) => s.pings);
+  const pingNow = usePing((s) => s.now); // 2s 心跳：驱动「断线」时效判定重渲染
   const [menu, setMenu] = useState<{ x: number; y: number; target: MenuTarget } | null>(null);
   const [dialog, setDialog] = useState<DialogState>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);
@@ -232,23 +235,46 @@ export default function SessionTree() {
   }));
   const ungrouped = sessions.filter((s) => s.groupId === null);
 
-  const renderSession = (s: Session) => (
-    <div
-      key={s.id}
-      className={`tree-item${dropHint === s.id ? " drop-hint" : ""}`}
-      draggable
-      onDragStart={(e) => onDragStart(e, "session", s.id)}
-      onDragEnd={onDragEnd}
-      onDragOver={(e) => allowDrop(e, s.id)}
-      onDrop={(e) => dropOnSession(e, s.id)}
-      onDoubleClick={() => openTab(s.id, s.name)}
-      onContextMenu={(e) => openMenu(e, { kind: "session", id: s.id })}
-      title={`${s.userName}@${s.host}:${s.port}`}
-    >
-      <span className="tree-icon">🖥</span>
-      <span className="tree-label">{s.name}</span>
-    </div>
-  );
+  const renderSession = (s: Session) => {
+    const ping = pings[s.id];
+    // RTT 徽标（PLAN §3.5）：超时/丢包红色告警，正常按延迟分档着色
+    let badge: { text: string; cls: string; title: string } | null = null;
+    if (ping) {
+      const stale = pingNow - ping.updatedAt > 10_000; // 10s 无事件 → 断线告警（M3）
+      if (stale) {
+        badge = { text: "断线", cls: "mon-danger", title: "超过 10 秒未收到 ping 响应" };
+      } else if (ping.rttMs === null) {
+        badge = { text: "超时", cls: "mon-danger", title: "最近一包超时" };
+      } else {
+        const ms = Math.round(ping.rttMs);
+        const cls = ms < 100 ? "mon-ok" : ms < 300 ? "mon-warn" : "mon-danger";
+        const loss = ping.loss && ping.loss > 0 ? ` · 丢包${Math.round(ping.loss)}%` : "";
+        badge = { text: `${ms}ms${loss}`, cls, title: `RTT ${ms}ms · 丢包率 ${ping.loss ?? 0}%` };
+      }
+    }
+    return (
+      <div
+        key={s.id}
+        className={`tree-item${dropHint === s.id ? " drop-hint" : ""}`}
+        draggable
+        onDragStart={(e) => onDragStart(e, "session", s.id)}
+        onDragEnd={onDragEnd}
+        onDragOver={(e) => allowDrop(e, s.id)}
+        onDrop={(e) => dropOnSession(e, s.id)}
+        onDoubleClick={() => openTab(s.id, s.name)}
+        onContextMenu={(e) => openMenu(e, { kind: "session", id: s.id })}
+        title={`${s.userName}@${s.host}:${s.port}`}
+      >
+        <span className="tree-icon">🖥</span>
+        <span className="tree-label">{s.name}</span>
+        {badge && (
+          <span className={`tree-rtt ${badge.cls}`} title={badge.title}>
+            {badge.text}
+          </span>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div

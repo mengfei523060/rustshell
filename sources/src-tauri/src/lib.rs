@@ -113,6 +113,8 @@ pub fn run() {
             app.manage(sftp::cache::DirCache::new());
             // P3.1：监控采样管理器（Arc 共享给采样 task 与 IPC 命令）
             app.manage(std::sync::Arc::new(monitor::sampler::Sampler::default()));
+            // P3.5：ping 管理器（Arc 共享给 ping task 与 IPC 命令）
+            app.manage(std::sync::Arc::new(netdiag::ping::PingManager::default()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -169,7 +171,10 @@ pub fn run() {
             ipc::monitor::monitor_start,
             ipc::monitor::monitor_stop,
             ipc::monitor::monitor_history,
-            ipc::monitor::monitor_clear
+            ipc::monitor::monitor_clear,
+            // P3.5 网络诊断（PLAN §2.5：Channel<PingEvent> 推送）
+            ipc::netdiag::ping_start,
+            ipc::netdiag::ping_stop
         ])
         .run(tauri::generate_context!())
         .expect("RustShell 运行失败");

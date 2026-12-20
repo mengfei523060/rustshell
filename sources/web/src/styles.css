@@ -252,6 +252,27 @@ body {
   background: var(--bg);
 }
 
+/* P3.5：会话树 RTT 徽标（ping 持续监控；颜色与监控卡 mon-* 一致） */
+.tree-rtt {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+.tree-rtt.mon-ok {
+  color: var(--ok);
+}
+.tree-rtt.mon-warn {
+  color: #f9e2af;
+}
+.tree-rtt.mon-danger {
+  color: var(--err);
+}
+
 .tree-empty {
   color: var(--fg-dim);
   font-size: 11px;

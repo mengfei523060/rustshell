@@ -12,6 +12,7 @@ import { useTerminals } from "./stores/terminals";
 import { useFiles } from "./stores/files";
 import { useTransfers } from "./stores/transfers";
 import { useMonitor } from "./stores/monitor";
+import { usePing } from "./stores/ping";
 import { STATUS_TEXT } from "./lib/bridge";
 import "./styles.css";
 
@@ -40,6 +41,7 @@ export default function App() {
   const applyTransferEvent = useTransfers((s) => s.applyEvent);
   const monitorOpen = useMonitor((s) => s.open);
   const setMonitorOpen = useMonitor((s) => s.setOpen);
+  const pingSync = usePing((s) => s.sync);
 
   useEffect(() => {
     appInfo()
@@ -67,6 +69,12 @@ export default function App() {
   useEffect(() => {
     void bindFiles(activeId);
   }, [activeId, bindFiles]);
+
+  // P3.5：ping 生命周期绑定终端标签页（标签开 → 启动持续 ping，标签关 → 停止；
+  // sync 幂等：集合对齐，新增启动、移除停止）。会话树节点据此渲染 RTT 徽标。
+  useEffect(() => {
+    pingSync(tabs.map((t) => t.sessionId));
+  }, [tabs, pingSync]);
 
   // 文件面板布局（P2.7）：打开时终端/文件垂直分屏（SplitPane 可拖比例+持久化），
   // 关闭时工作区独占。workspace 内容两处复用，提取为变量。

@@ -353,3 +353,33 @@ export const monitorHistory = (sessionId: string) =>
 /** 清空历史（重置图表）。 */
 export const monitorClear = (sessionId: string) =>
   invoke<void>("monitor_clear", { sessionId });
+
+// ---- P3.5 网络诊断（PLAN §2.5：ping_start 走 Channel<PingEvent> 推送）----
+
+/** Ping 事件（后端 PingEvent；PLAN §2.5 FrontEvent::Ping 契约）。 */
+export interface PingEvent {
+  /** 会话 id（无会话时 = 目标 host）。 */
+  sessionId: string;
+  /** 本次 RTT（ms）；超时行为 null。 */
+  rttMs: number | null;
+  /** 累计丢包率（0-100）；尚无任何包时为 null。 */
+  loss: number | null;
+  /** 序号（Unix=icmp_seq；Windows=回包/超时计数）。 */
+  seq: number;
+}
+
+/**
+ * 开始（或重启）持续 ping。
+ * - 传 sessionId：后端自动解析 host。
+ * - 传 host（无 sessionId）：直接 ping 该主机。
+ * 每解析出一行 ping 输出即推一条 PingEvent（回包 rttMs 有值，超时为 null）。
+ */
+export const pingStart = (
+  sessionId: string | null,
+  host: string | null,
+  onData: Channel<PingEvent>,
+) => invoke<void>("ping_start", { sessionId, host, onData });
+
+/** 停止 ping（幂等）。 */
+export const pingStop = (sessionId: string) =>
+  invoke<void>("ping_stop", { sessionId });

@@ -218,4 +218,18 @@
   - `styles.css`：P3.3 段（.monitor-pane/.mon-cards/.mon-card/.mon-tables 等，采样点呼吸动画）
   - 验证：`tsc && vite build` 通过 ✅；tauri dev 运行中（pid 4551，13:42 构建含全部 P3 后端；前端经 vite HMR 生效）
   - ⏳ 待办：运行时验证（连服务器后打开监控面板看实时数据/与 top 交叉核对）待 B1；30 分钟采样内存稳定性（<50MB/会话）同待 B1；ECharts 四联曲线归 3.4
-- ⬜ 3.4 MonitorPanel ECharts 可视化（四联曲线 + 系统信息卡）；3.5 ping/traceroute；3.6 端口连通性检测——未开始。
+- ✅ **3.4 MonitorPanel ECharts 四联曲线**（13:48–13:49，commit e811b3d，代码完成）
+  - `components/monitor/MonitorCharts.tsx`（新增）：模块化 echarts/core 引入（LineChart+Grid+Tooltip+CanvasRenderer）；四宫格折线——CPU%/内存%/网络（rx·tx KB/s 双线）/磁盘最高%；暗色主题适配（轴/文字/tooltip 与 styles.css 变量一致）
+  - 性能（PLAN §3.4「前端自行插值」）：600 点窗口切片（3s=30 分钟）+ animation 关 + symbol none + 增量 setOption（仅 xAxis.data/series.data）+ ResizeObserver resize + 卸载 dispose
+  - MonitorPanel：曲线区置顶 + `.mon-scroll` 内容可滚动；样式 P3.4 段（窄屏 <900px 回退 2×2）
+  - 验证：`tsc && vite build` 通过（bundle 1049 KB/gzip 325 KB——echarts 占大头，本地应用可接受，P6 可 code-split）
+  - ⏳ 验收「与服务器 top/free 交叉核对数值一致」待 B1
+- ✅ **3.5 ping 持续监控**（13:52–14:00，代码完成；本机验证解析格式 + 96/96 测试）
+  - 后端 `netdiag/ping.rs`：系统 `ping` 子进程持续模式（macOS/Linux `ping <host>`、Windows `ping -t`，kill_on_drop 兜底）；逐行解析——回包行 `icmp_seq=N`（Unix）+ `time[=<] <x> ms`（按数字+ms 匹配，兼容中文 Windows「时间=xxms」与 `time<1ms` 上界语义）；超时行（`Request timed out`/`请求超时`/`无法访问目标主机`/`host unreachable`）丢包 +1；Unix 系 seq 间隙检测丢包（lost_between），Windows 系回包计数；丢包率 = lost/(received+lost)
+  - `PingManager`（镜像 Sampler 模式）：每目标一个 tokio task + Arc 自清理（ptr_eq 防误删重启后的新任务）；start 幂等重启语义；stop 杀子进程 → EOF 退出
+  - IPC `ipc/netdiag.rs`：`ping_start(sessionId?|host?, intervalSec?, Channel<PingEvent>)`（sessionId 自动解析 host）+ `ping_stop`（幂等）；lib.rs 注册 Arc<PingManager> + 两命令
+  - 前端：`client.ts` PingEvent/pingStart/pingStop；`stores/ping.ts`（每会话一 Channel + 2s 心跳驱动断线判定）；SessionTree 节点 RTT 徽标（<100ms 绿/＜300ms 黄/≥300ms 红；超时/断线红；丢包率附注）；App.tsx 标签页生命周期 sync（开→start/关→stop）
+  - 测试：10 个解析器单测（Linux/macOS/Windows EN·ZH/亚毫秒/非回包行/超时检测/seq 间隙/丢包率/空态幂等）——全量 96/96 绿；本机真实 ping 输出格式核对一致（含 macOS 持续 ping「Request timeout for icmp_seq N」行）
+  - 构建：cargo check 通过（tauri dev 已自动重建重启，13:57:35 pid 33848）；tsc+vite build 通过（1050 KB/gzip 326 KB）
+  - ⏳ 运行时徽标验收（开标签→徽标出现；拔线/弱网→超时/丢包告警，M3「断线 10 秒内告警」）待 GUI 操作或 B1
+- ⬜ 3.6 traceroute_once（跨平台子进程 + 结果表格，Windows tracert 分支）——未开始。
