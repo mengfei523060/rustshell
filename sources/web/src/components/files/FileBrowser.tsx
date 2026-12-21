@@ -12,7 +12,6 @@ import {
   type SortKey,
 } from "../../stores/files";
 import { useTransfers } from "../../stores/transfers";
-import { useEditor } from "../../stores/editor";
 import IntegrationDialog from "./IntegrationDialog";
 
 /** 权限位 → rwxrwxrwx 字符串（低 9 位）。 */
@@ -87,18 +86,6 @@ export default function FileBrowser() {
   const sessionId = useFiles((s) => s.sessionId);
   const download = useTransfers((s) => s.download);
   const upload = useTransfers((s) => s.upload);
-  const openEditor = useEditor((s) => s.open);
-  /** 文件 → 远程编辑器打开（P5.1，PLAN §3.7）；目录不可编辑。 */
-  const openEditorFile = (e: FileEntry) => {
-    if (e.isDir || !sessionId) return;
-    openEditor({
-      sessionId,
-      path: e.path,
-      name: e.name,
-      mtime: e.modified,
-      size: e.size,
-    });
-  };
   const [dragging, setDragging] = useState(false);
   // cwd 快照（拖拽回调闭包用；避免每次换目录重注册 webview 监听）
   const cwdRef = useRef(cwd);
@@ -340,7 +327,6 @@ export default function FileBrowser() {
                 className={e.isDir ? "is-dir" : ""}
                 onDoubleClick={() => {
                   if (e.isDir) void loadDir(e.path);
-                  else openEditorFile(e);
                 }}
                 onContextMenu={(ev) => {
                   ev.preventDefault();
@@ -392,16 +378,6 @@ export default function FileBrowser() {
           style={{ left: ctx.x, top: ctx.y }}
           onClick={(e) => e.stopPropagation()}
         >
-          {!ctx.entry.isDir && (
-            <div
-              onClick={() => {
-                openEditorFile(ctx.entry);
-                setCtx(null);
-              }}
-            >
-              ✏️ 编辑
-            </div>
-          )}
           <div
             onClick={() => {
               void pickDownload(ctx.entry);

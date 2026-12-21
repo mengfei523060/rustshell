@@ -147,42 +147,4 @@ pub async fn sftp_rename(
         .map_err(|e| e.frontend_message())
 }
 
-/// 读文本文件（P5.1 编辑器，PLAN §3.7）：默认限 10 MiB，二进制/非 UTF-8 拒开。
-/// 返回内容 + mtime/size 快照（保存冲突检测基线）。
-#[tauri::command]
-pub async fn sftp_read_file(
-    mgr: State<'_, SessionManager>,
-    id: String,
-    path: String,
-    max_bytes: Option<u64>,
-) -> Result<crate::sftp::ops::FileContent, String> {
-    let sftp = require_sftp(&mgr, &id)?;
-    let max = max_bytes.unwrap_or(10 * 1024 * 1024);
-    crate::sftp::ops::read_file(&sftp, &path, max)
-        .await
-        .map_err(|e| e.frontend_message())
-}
 
-/// 写文本文件（P5.1 编辑器，PLAN §3.7）：mtime+size 冲突检测（不一致 →
-/// `[CONFLICT]` 前缀错误，前端弹覆盖/重载/另存）+ 临时文件 rename 原子替换。
-/// 返回写入后最新条目（前端刷新快照）；成功后失效父目录 LRU 缓存。
-#[tauri::command]
-pub async fn sftp_write_file(
-    mgr: State<'_, SessionManager>,
-    id: String,
-    path: String,
-    content: String,
-    expect_mtime: Option<u32>,
-    expect_size: Option<u64>,
-    cache: State<'_, crate::sftp::cache::DirCache>,
-) -> Result<crate::sftp::ops::FileEntry, String> {
-    let sftp = require_sftp(&mgr, &id)?;
-    let entry = crate::sftp::ops::write_file(&sftp, &path, &content, expect_mtime, expect_size)
-        .await
-        .map_err(|e| e.frontend_message())?;
-    // 目录内容已变化 → 失效父目录缓存（下次 list 取远端最新）
-    if let Some(parent) = std::path::Path::new(&path).parent() {
-        cache.invalidate(&id, &parent.to_string_lossy());
-    }
-    Ok(entry)
-}

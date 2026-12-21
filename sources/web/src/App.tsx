@@ -19,7 +19,6 @@ import QuickBar from "./components/commands/QuickBar";
 import CommandInput from "./components/commands/CommandInput";
 import SplitPane from "./components/layout/SplitPane";
 import TransferPanel from "./components/transfers/TransferPanel";
-import RemoteEditor from "./components/editor/RemoteEditor";
 import SettingsPanel from "./components/settings/SettingsPanel";
 import { useSessions } from "./stores/sessions";
 import { useTerminals } from "./stores/terminals";
@@ -355,7 +354,6 @@ export default function App() {
       </div>
       <TransferPanel />
       <QuickBar />
-      <RemoteEditor />
       <SettingsPanel />
       <footer className="statusbar">
         <span>

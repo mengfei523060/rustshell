@@ -456,3 +456,12 @@
 - 设计要点：迁移 v5（sessions += forward_agent/forward_gpg，默认 0）；ConnectDialog 两勾选框（默认关 + 安全警告 tooltip）；认证 Ready 后协商；新增 `ssh/agent_bridge.rs` 双向桥接（channel ↔ UnixStream，gpg 侧白名单校验只桥本地 extra socket，每会话上限 8 通道）；`ForwardRegistry` 随会话关闭 cancel + 撤销远端监听；macOS GUI 无 SSH_AUTH_SOCK env → 设置项覆盖 > env > `launchctl getenv`；gpg 远端路径 exec `gpgconf --list-dir agent-socket` 解析（fallback 约定路径），陈旧 socket 失败提示 StreamLocalBindUnlink（不自动 rm 防误杀远端 agent）。
 - 里程碑：M1 ssh-agent 转发（中）→ M2 gpg-agent 转发（中）→ M3 实测+文档（小）；验证含 192.168.10.196 实测（远端 ssh-add -L / gpg --clearsign 触发本地 pinentry）与负例提示。
 - PLAN.md 同步：§9 决策记录增行、§10.3 延后项 10 更新指向本文档。
+
+### 移除内置编辑器（P5.1，用户决策）（2026-12-21 09:16）
+
+- 用户决策「内置编辑器功能删除」。端到端移除：
+  - 前端：删 `components/editor/`（RemoteEditor.tsx + MonacoBox.tsx）与 `stores/editor.ts`；App.tsx 去 `<RemoteEditor/>`；FileBrowser 去 useEditor/双击编辑/右键「✏️ 编辑」（双击仅目录导航保留）；client.ts 去 `sftpReadFile`/`sftpWriteFile`/`FileContent`；styles.css 去 `.editor-*` 段；shortcuts.ts 必需键提示去「编辑器」字样；`npm uninstall @monaco-editor/react monaco-editor`（构建产物不再含 4.25 MB Monaco 懒加载 chunk）。
+  - 后端：ipc/sftp.rs 去 `sftp_read_file`/`sftp_write_file` 命令；lib.rs 去注册；sftp/ops.rs 去 `FileContent`/`SaveError`/`validate_text`/`tmp_path_for`/`read_file`/`write_file` 及 3 个专属测试（142→139）。
+  - 文档：README/USER_GUIDE（删第 5 章并重编号）/PLAN §3.7 标注已删 + §9 决策记录增行。
+- 理由：编辑器是纯 Rust 路线最大受阻点（无 Monaco 级等价物），且与「下载→本地编辑→上传」工作流重叠；顺带收窄 IPC 面。
+- 验证：cargo test 139/139；tsc --noEmit 通过；vite build 通过（index 1141 KB，无 monaco chunk）。

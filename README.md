@@ -3,8 +3,8 @@
 用 Rust 复刻 [FinalShell](https://www.final-shell.cn/) 核心体验的一体化服务器管理客户端：
 **SSH 终端 + SFTP 文件管理 + 无插件监控 + 网络诊断**，同屏完成。
 
-- **技术路线**：Tauri 2（Rust 后端：russh / russh-sftp / tokio）+ Web 前端（xterm.js / Monaco / ECharts）
-- **当前状态**：P0–P5 全部完成、P6 打磨进行中（主题/设置/代理/日志已落地；打包签名待证书）。`cargo test` 142/142 通过。
+- **技术路线**：Tauri 2（Rust 后端：russh / russh-sftp / tokio）+ Web 前端（xterm.js / ECharts）
+- **当前状态**：P0–P5 全部完成、P6 打磨进行中（主题/设置/代理/日志已落地；打包签名待证书）。`cargo test` 139/139 通过。
 
 ## 功能
 
@@ -12,7 +12,6 @@
 - **SSH 终端**：多标签、分屏、目录跟随（cd 即跳转文件面板）、命令补全输入框（历史 / 快捷 / 模板三源）、命令模板（`{占位符}` 参数 + 批量下发）、快捷命令栏、执行历史
 - **SFTP 文件管理**：双面板、多选、上传 / 下载、断点续传（`.part`）、打包传输（tar.gz 整目录）、远程搜索替换、目录缓存
 - **传输队列**：并发 1–10、暂停 / 恢复 / 取消 / 重试、失败筛选、完成系统通知
-- **远程编辑器**：Monaco 只读浏览 → 下载到本地编辑 → 保存回传（脏标记 + 另存为）
 - **无插件监控**：CPU / 内存 / 磁盘 / 网络 / 负载 / 进程 / 端口（agentless，SSH 采样 `/proc`），ECharts 实时图表
 - **网络诊断**：持续 ping（会话树 RTT 徽标 + 丢包率）、traceroute
 - **外观**：12 套内置主题 + JSON 导入导出、字号 / 行距 / 字体族、终端与界面联动
@@ -40,10 +39,10 @@ rustshell/
 ├── PLAN.md                 # 实施方案 v1.1（架构/IPC 契约/分步任务/验收门/风险）
 ├── PROGRESS.md             # 逐步骤完成记录（含踩坑与偏差）
 ├── docs/
-│   ├── USER_GUIDE.md       # 用户手册（连接/传输/监控/命令/编辑器/设置）
+│   ├── USER_GUIDE.md       # 用户手册（连接/传输/监控/命令/设置）
 │   └── FAQ.md              # 常见问题（老服务器兼容/代理/Gatekeeper/钥匙串）
 └── sources/
-    ├── web/                # React + TypeScript + xterm.js + Monaco + ECharts
+    ├── web/                # React + TypeScript + xterm.js + ECharts
     ├── src-tauri/          # Rust 后端（ssh/sftp/monitor/netdiag/store/ipc）
     ├── spike/              # russh 兼容性验证（P0）
     ├── scripts/build_app.sh

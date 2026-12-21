@@ -29,8 +29,8 @@ export const ACTION_ORDER: ShortcutAction[] = [
 
 /** 保留组合键（shell/系统必需）：拒绝绑定，与 FinalShell 行为一致。 */
 export const REQUIRED_COMBOS: Record<string, string> = {
-  "mod+c": "复制（终端/编辑器必需）",
-  "mod+v": "粘贴（终端/编辑器必需）",
+  "mod+c": "复制（终端必需）",
+  "mod+v": "粘贴（终端必需）",
   "ctrl+c": "发送 SIGINT（终端必需）",
   "ctrl+v": "粘贴（部分终端必需）",
   "ctrl+r": "反向搜索/刷新（终端必需）",

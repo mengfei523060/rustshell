@@ -208,34 +208,6 @@ export const sftpRemove = (id: string, path: string, isDir: boolean) =>
 export const sftpRename = (id: string, from: string, to: string) =>
   invoke<void>("sftp_rename", { id, from, to });
 
-// ---- P5.1 编辑器：读/写文本文件（PLAN §3.7）----
-
-/** 与后端 sftp::ops::FileContent 对应 */
-export interface FileContent {
-  content: string;
-  size: number;
-  /** 读取时 mtime 快照（Unix 秒；保存冲突检测基线） */
-  mtime: number | null;
-}
-
-/** 读文本文件（默认限 10 MiB；二进制/非 UTF-8/超限 → 后端报错）。 */
-export const sftpReadFile = (id: string, path: string, maxBytes?: number) =>
-  invoke<FileContent>("sftp_read_file", { id, path, maxBytes });
-
-/**
- * 写文本文件（冲突检测 + 临时文件 rename 原子替换）。
- * expect_mtime/expect_size 为打开时快照；不一致 → 错误串 `[CONFLICT] …`
- * （编辑器特判弹覆盖/重载/另存对话框）。传 null = 强制写（跳过检测）。
- * 成功返回写入后最新 FileEntry（刷新快照用）。
- */
-export const sftpWriteFile = (
-  id: string,
-  path: string,
-  content: string,
-  expectMtime: number | null,
-  expectSize: number | null,
-) => invoke<FileEntry>("sftp_write_file", { id, path, content, expectMtime, expectSize });
-
 // ---- P2.3 传输队列（上传/下载/队列管理）----
 // 进度事件名 rustshell://transfer（与后端 sftp/transfer.rs TRANSFER_EVENT 一致）。
 

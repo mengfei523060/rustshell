@@ -349,7 +349,7 @@ echo ==PORT==;  ss -tunlp 2>/dev/null | head -40 || netstat -tunlp 2>/dev/null |
   - 进度 = 已传输字节/预估总量（下载侧总量未知 → 只显示速度+字节数）。
 - **目录缓存与预取**：`sftp_list` 结果进 LRU 缓存（key=会话+路径，TTL 60s）；用户进入目录 A 时后台预取 A 的兄弟目录 stat；右键「刷新」强制失效。
 
-### 3.7 内置编辑器
+### 3.7 内置编辑器（已删除，2026-12-21，见 §9 决策记录）
 
 - 打开：`sftp_read_file`（限 10MB，超限提示用外部编辑器/下载）→ Monaco 按扩展名加载语言；
 - 保存：先 `stat` 比对 mtime+size 与打开时快照，不一致 → 弹冲突提示（覆盖/放弃/另存）；一致 → 写远端临时文件 `.<name>.rustshell-tmp` → rename 原子替换；
@@ -560,6 +560,7 @@ cargo add tauri-plugin-dialog
 | 2026-12-20 | 监控走 agentless exec 采样 | 对齐 FinalShell「服务器零安装」卖点；无需服务端配套 |
 | 2026-12-20 | v1.1 评审修订：keepalive/spike 先行/数据连接懒建立/输入批处理/Monaco 懒加载等 10 项采纳 | 二轮评审，见 §10 |
 | 2026-12-21 | 新增 ssh-agent/gpg-agent 转发方案（P7 候选，M1–M3） | russh 0.66 客户端 Handler 已原生提供 `server_channel_open_agent_forward` / `server_channel_open_forwarded_streamlocal` 钩子与 `agent_forward` / `streamlocal_forward` 协商 API，无需 fork；详见 docs/agent-forwarding-plan.md |
+| 2026-12-21 | 删除内置编辑器（P5.1 Monaco，用户决策） | 编辑器是纯 Rust 路线的最大受阻点（Rust 生态无 Monaco 级等价物）且与「下载→本地编辑→上传」工作流重叠；移除前端组件/store/样式/Monaco 依赖 + 后端 sftp_read_file/sftp_write_file 命令与 ops 读写函数，IPC 面收窄 2 个 |
 
 ## 10. 方案评审与优化清单（v1.1）
 
