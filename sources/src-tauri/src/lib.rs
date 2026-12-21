@@ -247,6 +247,59 @@ pub fn run() {
                     })
                     .build(app)?;
             }
+
+            // P6.17 中文主菜单栏：替换 Tauri 默认英文菜单（File/Edit/View/Window）。
+            // 结构对齐默认菜单；预定义项用 text 参数给中文标题、动作保持原生
+            //（复制/粘贴/最小化/退出等不受影响）；「新建会话」转事件给前端开连接对话框。
+            {
+                use tauri::menu::{
+                    MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder,
+                };
+                let pkg = app.package_info().name.clone();
+                let app_menu = SubmenuBuilder::new(app, pkg.clone())
+                    .item(&PredefinedMenuItem::about(app, Some("关于 RustShell"), None)?)
+                    .separator()
+                    .item(&PredefinedMenuItem::services(app, Some("服务"))?)
+                    .separator()
+                    .item(&PredefinedMenuItem::hide(app, Some("隐藏 RustShell"))?)
+                    .item(&PredefinedMenuItem::hide_others(app, Some("隐藏其他"))?)
+                    .separator()
+                    .item(&PredefinedMenuItem::quit(app, Some("退出 RustShell"))?)
+                    .build()?;
+                let file_menu = SubmenuBuilder::new(app, "文件")
+                    .item(&MenuItemBuilder::with_id("menu-new-session", "新建会话").build(app)?)
+                    .separator()
+                    .item(&PredefinedMenuItem::close_window(app, Some("关闭窗口"))?)
+                    .build()?;
+                let edit_menu = SubmenuBuilder::new(app, "编辑")
+                    .item(&PredefinedMenuItem::undo(app, Some("撤销"))?)
+                    .item(&PredefinedMenuItem::redo(app, Some("重做"))?)
+                    .separator()
+                    .item(&PredefinedMenuItem::cut(app, Some("剪切"))?)
+                    .item(&PredefinedMenuItem::copy(app, Some("复制"))?)
+                    .item(&PredefinedMenuItem::paste(app, Some("粘贴"))?)
+                    .item(&PredefinedMenuItem::select_all(app, Some("全选"))?)
+                    .build()?;
+                let view_menu = SubmenuBuilder::new(app, "视图")
+                    .item(&PredefinedMenuItem::fullscreen(app, Some("全屏"))?)
+                    .build()?;
+                let window_menu = SubmenuBuilder::new(app, "窗口")
+                    .item(&PredefinedMenuItem::minimize(app, Some("最小化"))?)
+                    .item(&PredefinedMenuItem::maximize(app, Some("缩放"))?)
+                    .build()?;
+                let menu = MenuBuilder::new(app)
+                    .items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])
+                    .build()?;
+                app.set_menu(menu)?;
+                app.on_menu_event(|app, event| match event.id().as_ref() {
+                    "menu-new-session" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.emit("rustshell://menu-new-session", ());
+                        }
+                    }
+                    _ => {}
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

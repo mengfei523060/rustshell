@@ -434,3 +434,10 @@
 - 用户报「左侧栏监控容量单位错误」。根因：`ServerStatusCard.tsx` 的 `fmtKb`（输入 KB）阈值与除数错位一档——≥1024²KB（即 1GB）就除 1024² 标「T」、≥1024KB（1MB）除 1024 标「G」、≥1KB 标「M」，导致 128G 内存显示成「121.4T」级、磁盘同错。
 - 修复为对齐阶梯：≥1024³KB→T、≥1024²KB→G、≥1024KB→M、否则 K。（`MonitorPanel.tsx` 的同名函数阶梯本就正确，未动。）
 - 验证：.app 重建重签重启，连 192.168.10.196（128G 内存/936.8G 盘）实测侧栏 MEM 40% 48.6G/121.4G、Swap 0% 0K/8.0G、盘 172.7G/936.8G 86%，百分比与容量自洽。
+
+### P6.17 菜单栏中文化（2026-12-21 08:24）
+
+- 用户要求「菜单栏改成中文」。根因：Tauri 2 在 macOS 默认装英文主菜单（`Menu::default`，File/Edit/View/Window 硬编码英文；预定义项 text=None 也用默认标签）。
+- `lib.rs` setup 新增主菜单块：`MenuBuilder` 组 RustShell/文件/编辑/视图/窗口 五个 `SubmenuBuilder`，预定义项全部带中文 text（关于 RustShell/服务/隐藏/隐藏其他/退出、关闭窗口、撤销/重做/剪切/复制/粘贴/全选、全屏、最小化/缩放），动作保持原生；文件菜单加自定义项「新建会话」（id=menu-new-session）。`app.set_menu(menu)` 替换默认菜单；`app.on_menu_event` 把 menu-new-session 转 `rustshell://menu-new-session` 事件发主窗口。
+- 前端打通：App.tsx 监听 tauri 事件转 DOM 事件 `rustshell-menu-new-session`；SessionTree.tsx 监听后 `setDialog({mode:"create", groupId:null})` 打开新建连接对话框（对话框状态在 SessionTree 内部，经 DOM 事件桥接）。
+- 验证：cargo check 0 警告、vite build 通过；.app 重建重签重启；AX 读菜单栏确认 RustShell/文件(新建会话、关闭窗口)/编辑/视图/窗口 全中文；invoke「新建会话」→ 新建连接对话框弹出 ✔；取消关闭 ✔。⌘W 仍归 closeTab（预定义关闭窗口项与默认菜单同机制，实测无抢占回归）。

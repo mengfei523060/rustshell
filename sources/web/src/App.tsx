@@ -121,6 +121,23 @@ export default function App() {
     };
   }, []);
 
+  // P6.17 菜单栏「文件 → 新建会话」：后端菜单事件转 DOM 事件，
+  // 由 SessionTree 监听打开创建对话框（对话框状态在 SessionTree 内部）。
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listen("rustshell://menu-new-session", () => {
+      window.dispatchEvent(new CustomEvent("rustshell-menu-new-session"));
+    }).then((f) => {
+      if (disposed) f();
+      else unlisten = f;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   // P3.5：ping 生命周期绑定终端标签页（标签开 → 启动持续 ping，标签关 → 停止；
   // sync 幂等：集合对齐，新增启动、移除停止）。会话树节点据此渲染 RTT 徽标。
   useEffect(() => {

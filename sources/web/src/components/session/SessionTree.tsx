@@ -23,6 +23,9 @@ type DialogState =
   | { mode: "rename-group"; groupId: string; name: string }
   | null;
 
+// P6.17 菜单栏「新建会话」事件名（App.tsx 将后端 tauri 事件转为此 DOM 事件）
+const MENU_NEW_SESSION_EVENT = "rustshell-menu-new-session";
+
 interface DragState {
   kind: "session" | "group";
   id: string;
@@ -63,6 +66,13 @@ export default function SessionTree() {
       window.removeEventListener("click", close);
       window.removeEventListener("contextmenu", close, true);
     };
+  }, []);
+
+  // P6.17 菜单栏「文件 → 新建会话」→ 打开创建对话框
+  useEffect(() => {
+    const onCreate = () => setDialog({ mode: "create", groupId: null });
+    window.addEventListener(MENU_NEW_SESSION_EVENT, onCreate);
+    return () => window.removeEventListener(MENU_NEW_SESSION_EVENT, onCreate);
   }, []);
 
   const toggleCollapsed = (id: string) => {
