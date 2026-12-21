@@ -465,3 +465,54 @@
   - 文档：README/USER_GUIDE（删第 5 章并重编号）/PLAN §3.7 标注已删 + §9 决策记录增行。
 - 理由：编辑器是纯 Rust 路线最大受阻点（无 Monaco 级等价物），且与「下载→本地编辑→上传」工作流重叠；顺带收窄 IPC 面。
 - 验证：cargo test 139/139；tsc --noEmit 通过；vite build 通过（index 1141 KB，无 monaco chunk）。
+
+### 侧栏监控区改造：新增 GPU、行集改为 CPU/内存/交换/网络（m06703，2026-12-21 17:35）
+
+- 用户要求「左侧栏监控区，添加显卡参数，除 cpu 外，其他改为内存，交换，网络」。
+- 后端：
+  - `monitor/parser.rs` 新增 `GpuInfo { busy_percent, vram_used_kb, vram_total_kb }`（camelCase 序列化）；`RawSample`/`SampleMetrics` 增 `gpu` 字段；`parse_sample` 增 `==GPU==` 分节 dispatch；新增 `parse_gpu`：sysfs（`gpu_busy_percent`、`mem_info_vram_used/total`，KB）优先，nvidia-smi csv 行（`util%,used MiB,total MiB`，MiB→KB ×1024）仅补缺失项；`diff_metrics` 透传 gpu。
+  - `monitor/sampler.rs` `SAMPLE_CMD` 增 `==GPU==` 采集块：遍历 `/sys/class/drm/card*/device/` sysfs + `nvidia-smi` 回退（`--query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits` 首行）。
+- 前端（`web/`）：
+  - `src/ipc/client.ts` 增 `GpuInfo` 接口与 `SampleMetrics.gpu` 字段。
+  - `src/components/monitor/ServerStatusCard.tsx` 行集改为 **CPU / GPU / 内存 / 交换 / 网络**：GPU 行显示利用率% + 显存 已用/总量（无数据显示「无显卡信息」），迷你曲线色 #bf5af2；交换行常显（无交换分区显示「—/无交换分区」）；**移除磁盘行与 load 行**。
+- 验证：cargo test 140/140（新增 `parses_gpu_section`：sysfs/nvidia/缺节 None/diff 透传）；`tsc && vite build` 通过。本机（VM 软件 GL、无 GPU sysfs/nvidia-smi）gpu=None → UI 优雅降级显示「—/无显卡信息」；Linux GPU 主机（amdgpu/intel/nvidia）将显示数值。
+
+### 文件窗口：显示隐藏文件开关（m06775，2026-12-21 17:39）
+
+- `web/src/components/files/FileBrowser.tsx`：「新建」输入框前新增切换按钮（未开启时文案「显示隐藏文件」、开启时「隐藏隐藏文件」），过滤 `.` 开头条目；状态持久化 `localStorage["rustshell.filepanel.showHidden"]`；过滤在 `visibleEntries` memo 中、排序前生效。
+- 验证：`tsc && vite build` 通过。应用内生效需重打 tauri 包。
+
+### 侧栏删除「会话」标题行（m06805，2026-12-21 17:40）
+
+- 用户截图指认侧栏「会话」一行要求删除。`web/src/App.tsx` 侧栏 `<div className="panel-title">会话</div>` 已移除（ServerStatusCard 与 SessionTree 直连）；`.panel-title` CSS 保留（监控/命令面板仍用）。
+- 验证：`tsc && vite build` 通过。
+
+### 侧栏监控区改造重打包验证（2026-12-21 17:46）
+
+- 背景：m06703 的 GPU/行集改造只改了源码，根目录 RustShell.app 仍是 09:18 旧包，用户应用内看不到效果。
+- 本轮：核对源码完整性（parser.rs GpuInfo/parse_gpu/==GPU== 分节、sampler.rs 采集块、client.ts GpuInfo、ServerStatusCard 行集 CPU/GPU/MEM/交换/NET、styles.css 类齐全）→ `bash sources/scripts/build_app.sh` 重打（release 2m05s，tauri bundle 8.37 MiB，ad-hoc 签名）→ 旧实例已退、新实例启动。
+- GUI 实测：连 192.168.10.196（Ubuntu 26.04，无独显）侧栏显示 CPU 50% / GPU —（优雅降级）/ MEM 39% 45.5G/121.4G / 交换 0% 0K/8.0G / NET ↓152.2K ↑106.1K；磁盘与 load 行已移除；文件面板「显示隐藏文件」开关与无「会话」标题行同屏生效。
+- 状态：三笔改动（GPU 监控、隐藏文件开关、删标题行）仍为工作区未提交状态。
+
+### 侧栏监控区：加回硬盘行（2026-12-21 17:52）
+
+- 用户要求「监控区添加硬盘参数」——m06703 改行集时磁盘行被移除，现加回。
+- `web/src/components/monitor/ServerStatusCard.tsx`：NET 行后新增「硬盘」行：取使用率最高挂载点 `topDisk`（与 MonitorPanel「磁盘（最高）」同口径）；value=使用率%、extra=已用/总量+挂载点、迷你曲线取每点各盘 percent 最大值（max=100）；无磁盘数据时不渲染该行。后端无需改（==DF== 分节与 disks 字段原有）。
+- 验证：`tsc && vite build` 通过；重打包重启改为「先构建到 target → 退旧实例 → 替换根 .app → open」，避免重演打包中途 rm 掉运行中实例。GUI 实测侧栏：CPU 90% / GPU — / MEM 39% 45.5G/121.4G / 交换 0% 0K/8.0G / NET ↓65.4K ↑124.3K / 硬盘 86% 763.2G/916.8G /。
+
+### 修复显卡显存单位错误（sysfs 字节→KB，2026-12-21 17:54）
+
+- 用户反馈「监控区 显卡参数 单位错误」。根因：`monitor/parser.rs` `parse_gpu` 把 sysfs `mem_info_vram_used/total`（amdgpu 等驱动暴露，单位**字节**）直接当 KB 入库，显存显示偏大 1024 倍（8G 卡显示 8.0T）。nvidia-smi 分支（MiB×1024→KB）本就正确。
+- 修复：sysfs 两值 `/1024` 换算为 KB；结构体与测试注释同步；`parses_gpu_section` 用例改为字节输入（1073741824/8589934592 B → 1048576/8388608 KB）。
+- 验证：`cargo test parses_gpu` 通过（1 passed, 139 filtered out）；tauri bundle 重打（8.37 MiB）、替换根 .app 并重启。测试 VM 无独显（GPU 行「—」），显存数值需在有 GPU 的主机上目验。
+
+### 侧栏监控区 MEM/NET 标签改中文（2026-12-21 17:56）
+
+- 用户要求「监控区 MEM ,NET 改为 内存， 网络」。`web/src/components/monitor/ServerStatusCard.tsx` 两处 `label` 改文案：MEM→内存、NET→网络（仅展示文案，无逻辑/数据改动）。
+- 验证：`tsc && vite build` 通过、重打包重启；GUI 实测侧栏行集为 CPU / GPU / 内存 / 交换 / 网络 / 硬盘。
+
+### clippy 风格警告清理（2026-12-21 18:03）
+
+- 用户要求「都做」（清 clippy 警告 + 分笔提交）。`cargo clippy --all-targets` 原 15 处风格警告清零：
+  - `ipc/commands.rs` 冗余 guard → 模式 `ext: 1`；`monitor/parser.rs` 去 `trim()`（`split_whitespace` 已含）；`monitor/sampler.rs` `MonitorEvent::Sample.point` 装箱 `Box<SampleMetrics>`（large_enum_variant）；`sftp/cache.rs` let-else → `?`；`ssh/client.rs` `HostKeyPolicy` 改 `#[derive(Default)] + #[default]`；`ssh/manager.rs` `do_connect` 参数 7→3（改收 `&DbSession`，唯一调用点同步）；`store/db.rs` 迁移循环改 `enumerate().skip()`；`store/mod.rs` 冗余闭包改函数项；`lib.rs` 菜单 match 改 if；`sftp/pack.rs` `== false` 取反、`&mut Vec`→`&mut [u8]`、`vec![0; 512]`；`store/dao.rs` 去同类型 cast；`templates.rs` `== false` 取反。
+- 验证：`cargo clippy --all-targets` 0 warning 0 error；`cargo test` 140/140。
