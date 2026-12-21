@@ -87,13 +87,27 @@ export default function FileBrowser() {
   const download = useTransfers((s) => s.download);
   const upload = useTransfers((s) => s.upload);
   const [dragging, setDragging] = useState(false);
+  // m06775：显示隐藏文件开关（点开头），持久化到 localStorage。
+  const [showHidden, setShowHidden] = useState<boolean>(
+    () => localStorage.getItem("rustshell.filepanel.showHidden") === "1",
+  );
+  const toggleShowHidden = () => {
+    const next = !showHidden;
+    setShowHidden(next);
+    localStorage.setItem("rustshell.filepanel.showHidden", next ? "1" : "0");
+  };
   // cwd 快照（拖拽回调闭包用；避免每次换目录重注册 webview 监听）
   const cwdRef = useRef(cwd);
   cwdRef.current = cwd;
 
+  const visibleEntries = useMemo(
+    () =>
+      showHidden ? entries : entries.filter((e) => !e.name.startsWith(".")),
+    [entries, showHidden],
+  );
   const sorted = useMemo(
-    () => sortEntries(entries, sortKey, sortAsc),
-    [entries, sortKey, sortAsc],
+    () => sortEntries(visibleEntries, sortKey, sortAsc),
+    [visibleEntries, sortKey, sortAsc],
   );
 
   // 右键菜单：点击任意处关闭
@@ -249,6 +263,13 @@ export default function FileBrowser() {
         {dataConn && dataConn !== "Ready" && (
           <span className="file-conn">数据连接：{connStateText(dataConn)}</span>
         )}
+        <button
+          className="tool-btn"
+          onClick={toggleShowHidden}
+          title="切换隐藏文件（点开头）的显示"
+        >
+          {showHidden ? "隐藏隐藏文件" : "显示隐藏文件"}
+        </button>
         <input
           className="file-new"
           placeholder="新建文件夹…"
