@@ -356,6 +356,13 @@ export interface PortRow {
 }
 
 /** 一轮采样的前端指标（后端 SampleMetrics；首样本 cpu/net 为 null/空） */
+/** GPU 瞬时指标（sysfs amdgpu/intel 或 nvidia-smi；主机无 GPU 信息时为 null）。 */
+export interface GpuInfo {
+  busyPercent: number | null;
+  vramUsedKb: number | null;
+  vramTotalKb: number | null;
+}
+
 export interface SampleMetrics {
   tsMs: number;
   cpuPercent: number | null;
@@ -367,6 +374,7 @@ export interface SampleMetrics {
   uptimeSecs: number | null;
   procs: ProcRow[];
   ports: PortRow[];
+  gpu: GpuInfo | null;
 }
 
 /** 监控事件（后端 MonitorEvent，#[serde(tag = "type")]） */

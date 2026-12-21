@@ -450,6 +450,21 @@ pub struct RawSample {
     pub uptime_secs: Option<f64>,
     pub procs: Vec<ProcRow>,
     pub ports: Vec<PortRow>,
+    pub gpu: Option<GpuInfo>,
+}
+
+/// GPU 瞬时指标（m06703 侧栏新增）：sysfs（amdgpu/intel gpu_busy_percent、
+/// mem_info_vram_*）优先，nvidia-smi 回退补齐；无 GPU 信息时为 None。
+/// 注意：sysfs 的 mem_info_vram_* 单位是字节，入库统一换算为 KB。
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GpuInfo {
+    /// GPU 利用率 %（0-100）。
+    pub busy_percent: Option<f64>,
+    /// 显存已用（KB）。
+    pub vram_used_kb: Option<u64>,
+    /// 显存总量（KB）。
+    pub vram_total_kb: Option<u64>,
 }
 
 /// 差分后的前端展示指标（每采样周期一条）。
@@ -466,6 +481,7 @@ pub struct SampleMetrics {
     pub uptime_secs: Option<f64>,
     pub procs: Vec<ProcRow>,
     pub ports: Vec<PortRow>,
+    pub gpu: Option<GpuInfo>,
 }
 
 /// 解析 §3.4 采样包输出（==TAG== 分节）。缺节不报错（降级为 None/空）。
@@ -504,10 +520,58 @@ pub fn parse_sample(raw: &str) -> RawSample {
             "UP" => s.uptime_secs = parse_uptime_secs(&body),
             "PS" => s.procs = parse_ps(&body),
             "PORT" => s.ports = parse_ports(&body),
+            "GPU" => s.gpu = parse_gpu(&body),
             _ => {}
         }
     }
     s
+}
+
+/// 解析 ==GPU== 节：sysfs 的 BUSY=/VRAM_USED=/VRAM_TOTAL=（KB）优先；
+/// nvidia-smi 逗号行（util%,used MiB,total MiB）仅补缺失项（MiB→KB ×1024）。
+fn parse_gpu(body: &str) -> Option<GpuInfo> {
+    let mut g = GpuInfo::default();
+    let mut got = false;
+    for line in body.lines() {
+        let t = line.trim();
+        if let Some(v) = t.strip_prefix("BUSY=") {
+            if let Ok(x) = v.trim().parse::<f64>() {
+                g.busy_percent = Some(x);
+                got = true;
+            }
+        } else if let Some(v) = t.strip_prefix("VRAM_USED=") {
+            if let Ok(x) = v.trim().parse::<u64>() {
+                // sysfs mem_info_vram_used 单位是字节 → KB
+                g.vram_used_kb = Some(x / 1024);
+                got = true;
+            }
+        } else if let Some(v) = t.strip_prefix("VRAM_TOTAL=") {
+            if let Ok(x) = v.trim().parse::<u64>() {
+                // sysfs mem_info_vram_total 单位是字节 → KB
+                g.vram_total_kb = Some(x / 1024);
+                got = true;
+            }
+        } else if t.matches(',').count() == 2 && t.split(',').all(|p| p.parse::<u64>().is_ok()) {
+            let mut it = t.split(',');
+            if let (Some(a), Some(b), Some(c)) = (it.next(), it.next(), it.next()) {
+                if let (Ok(busy), Ok(used), Ok(total)) =
+                    (a.parse::<f64>(), b.parse::<u64>(), c.parse::<u64>())
+                {
+                    if g.busy_percent.is_none() {
+                        g.busy_percent = Some(busy);
+                    }
+                    if g.vram_used_kb.is_none() {
+                        g.vram_used_kb = Some(used * 1024);
+                    }
+                    if g.vram_total_kb.is_none() {
+                        g.vram_total_kb = Some(total * 1024);
+                    }
+                    got = true;
+                }
+            }
+        }
+    }
+    if got { Some(g) } else { None }
 }
 
 /// 解析 /proc/stat 首行：`cpu  user nice system idle iowait irq softirq steal [guest guest_nice]`。
@@ -551,6 +615,7 @@ pub fn diff_metrics(prev: Option<&RawSample>, cur: &RawSample, ts_ms: i64, dt_se
         uptime_secs: cur.uptime_secs,
         procs: cur.procs.clone(),
         ports: cur.ports.clone(),
+        gpu: cur.gpu.clone(),
     }
 }
 
@@ -783,5 +848,25 @@ mod tests {
         let m = diff_metrics(Some(&prev), &cur, 4000, 3.0);
         assert!(m.cpu_percent.is_some());
         assert!((m.cpu_percent.unwrap() - 1200.0 / 1800.0 * 100.0).abs() < 1e-9);
+    }
+
+    /// m06703：GPU 节解析（sysfs 优先、nvidia-smi 回退、缺节 None）。
+    #[test]
+    fn parses_gpu_section() {
+        // sysfs 值为字节：1 GiB = 1073741824 B，8 GiB = 8589934592 B
+        let s = parse_sample("==GPU==\nBUSY=37\nVRAM_USED=1073741824\nVRAM_TOTAL=8589934592\n");
+        let g = s.gpu.expect("sysfs gpu");
+        assert_eq!(g.busy_percent, Some(37.0));
+        assert_eq!(g.vram_used_kb, Some(1048576));
+        assert_eq!(g.vram_total_kb, Some(8388608));
+        let n = parse_sample("==GPU==\n41,1234,8192\n").gpu.expect("nvidia gpu");
+        assert_eq!(n.busy_percent, Some(41.0));
+        assert_eq!(n.vram_used_kb, Some(1234 * 1024));
+        assert_eq!(n.vram_total_kb, Some(8192 * 1024));
+        assert!(parse_sample("==STAT==\ncpu 1 2 3 4\n").gpu.is_none());
+        // diff 透传
+        let raw = parse_sample("==GPU==\nBUSY=10\n");
+        let m = diff_metrics(None, &raw, 1000, 3.0);
+        assert_eq!(m.gpu.as_ref().and_then(|g| g.busy_percent), Some(10.0));
     }
 }

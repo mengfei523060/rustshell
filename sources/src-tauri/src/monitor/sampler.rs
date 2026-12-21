@@ -48,6 +48,7 @@ echo ==UP==;    uptime
 echo ==LOAD==;  cat /proc/loadavg
 echo ==PS==;    ps -eo pid,pcpu,pmem,rss,comm --sort=-pcpu 2>/dev/null | head -11
 echo ==PORT==;  ss -tunlp 2>/dev/null | head -40 || netstat -tunlp 2>/dev/null | head -40
+echo ==GPU==;   for f in /sys/class/drm/card*/device/gpu_busy_percent; do [ -r "$f" ] && echo "BUSY=$(cat "$f")"; done; for u in /sys/class/drm/card*/device/mem_info_vram_used; do [ -r "$u" ] && echo "VRAM_USED=$(cat "$u")" && echo "VRAM_TOTAL=$(cat "${u%_used}_total")"; done; command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d " "
 '"#;
 
 /// 监控事件（前端 `Channel<MonitorEvent>` 接收；与 SessionEvent 同用
