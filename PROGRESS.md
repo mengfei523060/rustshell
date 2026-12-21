@@ -441,3 +441,10 @@
 - `lib.rs` setup 新增主菜单块：`MenuBuilder` 组 RustShell/文件/编辑/视图/窗口 五个 `SubmenuBuilder`，预定义项全部带中文 text（关于 RustShell/服务/隐藏/隐藏其他/退出、关闭窗口、撤销/重做/剪切/复制/粘贴/全选、全屏、最小化/缩放），动作保持原生；文件菜单加自定义项「新建会话」（id=menu-new-session）。`app.set_menu(menu)` 替换默认菜单；`app.on_menu_event` 把 menu-new-session 转 `rustshell://menu-new-session` 事件发主窗口。
 - 前端打通：App.tsx 监听 tauri 事件转 DOM 事件 `rustshell-menu-new-session`；SessionTree.tsx 监听后 `setDialog({mode:"create", groupId:null})` 打开新建连接对话框（对话框状态在 SessionTree 内部，经 DOM 事件桥接）。
 - 验证：cargo check 0 警告、vite build 通过；.app 重建重签重启；AX 读菜单栏确认 RustShell/文件(新建会话、关闭窗口)/编辑/视图/窗口 全中文；invoke「新建会话」→ 新建连接对话框弹出 ✔；取消关闭 ✔。⌘W 仍归 closeTab（预定义关闭窗口项与默认菜单同机制，实测无抢占回归）。
+
+### P6.6 签名+公证流水线就绪（等证书）（2026-12-21 08:42）
+
+- 用户问「打包签名要怎么弄」。交付 `sources/scripts/sign_notarize.sh`（一次性前置写在脚本头注释：Developer ID Application 证书 + `notarytool store-credentials`）：构建 → `codesign --force --options runtime --timestamp --entitlements sources/scripts/entitlements.plist --sign <ID>` → `codesign --verify --deep --strict` → hdiutil 打 DMG → `notarytool submit --wait` → `stapler staple/validate`。身份自动取钥匙串首个 Developer ID Application（可 `RUSTSHELL_SIGN_ID` 覆盖），profile 默认 `rustshell-notary`（可 `RUSTSHELL_NOTARY_PROFILE` 覆盖）。
+- 新增 `sources/scripts/entitlements.plist`：hardened runtime 公证所需最小集（allow-jit / allow-unsigned-executable-memory / disable-library-validation，WKWebView 通行配置）。
+- FAQ §4 增补正式签名三步与脚本用法；当前无证书期间仍用 ad-hoc + quarantine 绕过（§4 原有内容）。
+- 状态：脚本就绪；p6-6 仍 blocked 仅差用户证书/凭据。

@@ -37,6 +37,14 @@ xattr -dr com.apple.quarantine /path/to/rustshell.app
 
 或右键 → 打开 → 仍要打开。正式版会做 Developer ID 签名 + 公证（PLAN P6.6），届时不再需要。
 
+**正式签名 + 公证怎么做**（需 Apple Developer Program 会员）：
+
+1. 安装「Developer ID Application」证书到钥匙串（developer.apple.com 创建 CSR 签发）；
+2. 存公证凭据：`xcrun notarytool store-credentials rustshell-notary --apple-id <邮箱> --team-id <TEAMID> --password <App 专用密码>`（或 `--key-id/--issuer/--key` 的 API 密钥方式）；
+3. 跑 `bash sources/scripts/sign_notarize.sh` —— 自动完成 构建 → hardened runtime 签名（`sources/scripts/entitlements.plist`）→ 打 DMG → `notarytool submit --wait` → `stapler staple`，产物 `RustShell-<版本>.dmg` 可直接分发，用户无需任何绕过操作。
+
+脚本头部注释有完整前置与可选环境变量（`RUSTSHELL_SIGN_ID`、`RUSTSHELL_NOTARY_PROFILE`）。
+
 ## 5. macOS 报「No route to host (os error 65)」/ 仅本应用连不上内网主机
 
 shell 里 ping/ssh 都通、只有 RustShell 报 65 时，通常是 macOS「本地网络」隐私权限：
