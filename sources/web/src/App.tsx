@@ -229,7 +229,6 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <ServerStatusCard activeId={activeId} />
-        <div className="panel-title">会话</div>
         <SessionTree />
       </aside>
       <div className="main">
