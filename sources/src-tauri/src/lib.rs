@@ -291,13 +291,12 @@ pub fn run() {
                     .items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])
                     .build()?;
                 app.set_menu(menu)?;
-                app.on_menu_event(|app, event| match event.id().as_ref() {
-                    "menu-new-session" => {
+                app.on_menu_event(|app, event| {
+                    if event.id().as_ref() == "menu-new-session" {
                         if let Some(w) = app.get_webview_window("main") {
                             let _ = w.emit("rustshell://menu-new-session", ());
                         }
                     }
-                    _ => {}
                 });
             }
             Ok(())

@@ -855,7 +855,7 @@ mod tests {
             .unwrap();
         assert_eq!(count, HISTORY_CAP);
         // 最旧的 cmd0 已被逐出，最新的保留
-        let h = list_history(&conn, None, HISTORY_CAP as i64).unwrap();
+        let h = list_history(&conn, None, HISTORY_CAP).unwrap();
         assert_eq!(h[0].cmd, format!("cmd{}", HISTORY_CAP + 49));
         assert!(h.iter().all(|x| x.cmd != "cmd0"));
     }

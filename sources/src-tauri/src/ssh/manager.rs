@@ -323,18 +323,7 @@ impl SessionManager {
             Self::assemble_proxy(session.proxy_json.as_deref(), &session.id, None).await?;
         // P6.4 修复：连接全程留日志（此前日志只有启动行，失败无证据可查）
         tracing::info!(host = %session.host, port = session.port, "开始建立 SSH 连接");
-        match self
-            .do_connect(
-                session.id.clone(),
-                &session.host,
-                session.port as u16,
-                &session.user_name,
-                auth,
-                proxy,
-                session.insecure_compat,
-            )
-            .await
-        {
+        match self.do_connect(session, auth, proxy).await {
             Ok(()) => {
                 tracing::info!(host = %session.host, port = session.port, "SSH 连接建立成功");
                 Ok(())
@@ -613,14 +602,15 @@ impl SessionManager {
     /// 内部：建连 + 状态迁移 + pending 处置
     async fn do_connect(
         &self,
-        session_id: String,
-        host: &str,
-        port: u16,
-        user: &str,
+        session: &DbSession,
         auth: Auth,
         proxy: Option<(ProxyConfig, Option<String>)>,
-        insecure_compat: bool,
     ) -> Result<(), SshError> {
+        let session_id = session.id.clone();
+        let host = session.host.clone();
+        let port = session.port as u16;
+        let user = session.user_name.clone();
+        let insecure_compat = session.insecure_compat;
         self.set_state(&session_id, ConnState::Connecting);
         self.emit_status(&session_id, "connecting");
         let pending: PendingHostKeySink = Arc::new(Mutex::new(None));

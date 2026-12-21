@@ -76,7 +76,7 @@ pub fn parse_meminfo(text: &str) -> Option<MemInfo> {
         let Some((key, rest)) = line.split_once(':') else {
             continue; // 无冒号的杂行跳过，不中断整体解析
         };
-        let Some(val) = rest.trim().split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) else {
+        let Some(val) = rest.split_whitespace().next().and_then(|s| s.parse::<u64>().ok()) else {
             continue;
         };
         match key.trim() {

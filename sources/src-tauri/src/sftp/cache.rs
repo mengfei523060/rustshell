@@ -63,9 +63,7 @@ impl DirCache {
     pub fn get(&self, session_id: &str, path: &str) -> Option<Vec<FileEntry>> {
         let key = (session_id.to_string(), path.to_string());
         let mut inner = self.inner.lock().ok()?;
-        let Some(entry) = inner.map.get(&key) else {
-            return None;
-        };
+        let entry = inner.map.get(&key)?;
         if entry.at.elapsed() > self.ttl {
             // 过期：顺手逐出（entry 此后不再使用，借用已结束）
             inner.map.remove(&key);

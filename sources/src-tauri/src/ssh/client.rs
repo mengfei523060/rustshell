@@ -21,21 +21,16 @@ use russh::keys::{self, Algorithm, HashAlg, PublicKey, PublicKeyOrCertificate};
 pub type PendingHostKeySink = Arc<Mutex<Option<PublicKey>>>;
 
 /// 主机密钥校验策略（PLAN §3.2）
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HostKeyPolicy {
     /// 首次连接 → 指纹确认框 → 用户接受后记录（默认）
+    #[default]
     AcceptNew,
     /// 未知主机一律拒绝（用户自行维护 known_hosts）
     Strict,
     /// 跳过校验（不安全，仅测试/内网实验用）
     Off,
-}
-
-impl Default for HostKeyPolicy {
-    fn default() -> Self {
-        Self::AcceptNew
-    }
 }
 
 /// 认证方式（密码 / 公钥 / keyboard-interactive 三分支，PLAN §1.4）

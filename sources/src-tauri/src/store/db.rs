@@ -92,10 +92,10 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             "数据库版本 v{version} 高于程序支持的 v{target}，请升级 RustShell"
         );
     }
-    for idx in (version.max(0) as usize)..MIGRATIONS.len() {
+    for (idx, sql) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
         // unchecked_transaction：DAO/迁移统一持 &Connection，事务由调用方保证不嵌套
         let tx = conn.unchecked_transaction().context("开启迁移事务失败")?;
-        tx.execute_batch(MIGRATIONS[idx])
+        tx.execute_batch(sql)
             .with_context(|| format!("执行迁移 v{} 失败", idx + 1))?;
         tx.execute(&format!("PRAGMA user_version = {}", idx + 1), [])?;
         tx.commit()?;

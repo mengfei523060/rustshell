@@ -57,7 +57,8 @@ echo ==GPU==;   for f in /sys/class/drm/card*/device/gpu_busy_percent; do [ -r "
 #[serde(tag = "type")]
 pub enum MonitorEvent {
     /// 一轮采样完成（差分后的前端指标；首样本 cpu/net 为 None）。
-    Sample { point: SampleMetrics },
+    /// Box 装箱：避免 280B 的大 Variant 抬高整个 enum 尺寸（clippy large_enum_variant）。
+    Sample { point: Box<SampleMetrics> },
     /// 采样状态变化：`sampling`（已启动）/ `stopped`（正常停止）/
     /// `error`（数据连接断开或连续失败熔断）。
     Status { status: String },
@@ -210,7 +211,7 @@ async fn sample_loop(
                 prev_ts = Some(ts);
                 ring.push(metrics.clone());
                 if on_data
-                    .send(MonitorEvent::Sample { point: metrics })
+                    .send(MonitorEvent::Sample { point: Box::new(metrics) })
                     .is_err()
                 {
                     // 前端已关闭（面板卸载）：等同停止

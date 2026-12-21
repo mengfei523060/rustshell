@@ -971,7 +971,7 @@ mod tests {
         let mut ar = tar::Archive::new(std::io::Cursor::new(&packed));
         let mut skipped = false;
         for e in ar.entries().unwrap() {
-            if e.unwrap().unpack_in(&dest)? == false {
+            if !e.unwrap().unpack_in(&dest)? {
                 skipped = true;
                 break;
             }
@@ -992,16 +992,15 @@ mod tests {
             buf.resize(start + 512, 0);
             buf[start..start + content.len()].copy_from_slice(content);
         }
-        fn set_octal(buf: &mut Vec<u8>, start: usize, off: usize, val: u64, len: usize) {
+        fn set_octal(buf: &mut [u8], start: usize, off: usize, val: u64, len: usize) {
             // ustar 数值字段格式：len-1 位八进制 + NUL（总长 len 含 NUL）
             let s = format!("{val:0>width$}\0", width = len - 1);
             buf[start + off..start + off + len].copy_from_slice(s.as_bytes());
         }
         let name = b"../evil.txt";
-        let mut buf: Vec<u8> = Vec::new();
+        let mut buf = vec![0u8; 512];
         // 头块：name(0,100) mode(100,8) uid(108,8) gid(116,8) size(124,12)
         // mtime(136,12) chksum(148,8) typeflag(156,1) linkname(157,100) magic(257,6)
-        buf.resize(512, 0);
         buf[0..name.len()].copy_from_slice(name);
         set_octal(&mut buf, 0, 100, 0o644, 8); // mode
         set_octal(&mut buf, 0, 108, 0, 8); // uid

@@ -108,7 +108,7 @@ impl Db {
     // ---- P4 命令系统（templates / quick_cmds / history）----
 
     pub async fn list_templates(&self) -> anyhow::Result<Vec<dao::Template>> {
-        self.with(|c| dao::list_templates(c)).await
+        self.with(dao::list_templates).await
     }
 
     pub async fn save_template(&self, input: &dao::TemplateInput) -> anyhow::Result<dao::Template> {
@@ -122,7 +122,7 @@ impl Db {
     }
 
     pub async fn list_quick(&self) -> anyhow::Result<Vec<dao::QuickCmd>> {
-        self.with(|c| dao::list_quick(c)).await
+        self.with(dao::list_quick).await
     }
 
     pub async fn save_quick(&self, input: &dao::QuickCmdInput) -> anyhow::Result<dao::QuickCmd> {

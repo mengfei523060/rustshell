@@ -184,7 +184,7 @@ mod tests {
         let params = parse_params(Some(r#"[{"name":"host","required":true},{"name":"n","required":true}]"#)).unwrap();
         let e = render_template("ssh {host} -n {n}", &params, &vals(&[("host", "a")])).unwrap_err();
         let msg = format!("{e:#}");
-        assert!(msg.contains("host") == false, "已填的 host 不应出现在缺失列表：{msg}");
+        assert!(!msg.contains("host"), "已填的 host 不应出现在缺失列表：{msg}");
         assert!(msg.contains("{n}"), "缺失参数应列出：{msg}");
     }
 

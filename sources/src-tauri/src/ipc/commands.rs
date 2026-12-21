@@ -191,7 +191,7 @@ async fn exec_streaming(
                 stdout.push_str(&text);
                 push(BatchKind::Stdout, text);
             }
-            ChannelMsg::ExtendedData { data, ext } if ext == 1 => {
+            ChannelMsg::ExtendedData { data, ext: 1 } => {
                 let text = String::from_utf8_lossy(&data).into_owned();
                 stderr.push_str(&text);
                 push(BatchKind::Stderr, text);
