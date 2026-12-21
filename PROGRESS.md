@@ -448,3 +448,11 @@
 - 新增 `sources/scripts/entitlements.plist`：hardened runtime 公证所需最小集（allow-jit / allow-unsigned-executable-memory / disable-library-validation，WKWebView 通行配置）。
 - FAQ §4 增补正式签名三步与脚本用法；当前无证书期间仍用 ad-hoc + quarantine 绕过（§4 原有内容）。
 - 状态：脚本就绪；p6-6 仍 blocked 仅差用户证书/凭据。
+
+### P7 候选：ssh-agent / gpg-agent 转发方案（2026-12-21 08:49）
+
+- 用户要求「添加 ssh-agent和pgp-agent转发 方案」。交付设计文档 `docs/agent-forwarding-plan.md`（未实施，待排期）。
+- 上游核实（russh 0.66.2 registry 源码）：客户端 Handler 已原生提供 `server_channel_open_agent_forward` / `server_channel_open_forwarded_streamlocal` 钩子（`reply.accept()/reject()` 应答）；`Session::agent_forward(want_reply)` 发 `auth-agent-req@openssh.com`；`Session::streamlocal_forward(reply_channel, socket_path)` 发 `streamlocal-forward@openssh.com`（socket_path=远端监听路径）+ `cancel_streamlocal_forward`；`parsing.rs` 已解析 `ChannelType::AgentForward` / `ForwardedStreamLocal`。**结论：无需 fork russh，只写字节桥接与会话生命周期管理。**
+- 设计要点：迁移 v5（sessions += forward_agent/forward_gpg，默认 0）；ConnectDialog 两勾选框（默认关 + 安全警告 tooltip）；认证 Ready 后协商；新增 `ssh/agent_bridge.rs` 双向桥接（channel ↔ UnixStream，gpg 侧白名单校验只桥本地 extra socket，每会话上限 8 通道）；`ForwardRegistry` 随会话关闭 cancel + 撤销远端监听；macOS GUI 无 SSH_AUTH_SOCK env → 设置项覆盖 > env > `launchctl getenv`；gpg 远端路径 exec `gpgconf --list-dir agent-socket` 解析（fallback 约定路径），陈旧 socket 失败提示 StreamLocalBindUnlink（不自动 rm 防误杀远端 agent）。
+- 里程碑：M1 ssh-agent 转发（中）→ M2 gpg-agent 转发（中）→ M3 实测+文档（小）；验证含 192.168.10.196 实测（远端 ssh-add -L / gpg --clearsign 触发本地 pinentry）与负例提示。
+- PLAN.md 同步：§9 决策记录增行、§10.3 延后项 10 更新指向本文档。

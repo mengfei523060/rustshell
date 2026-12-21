@@ -559,6 +559,7 @@ cargo add tauri-plugin-dialog
 | 2026-12-20 | 终端仿真用 xterm.js，后端不引 VT 库 | 路线 1 核心红利；后端只搬字节流，职责最小 |
 | 2026-12-20 | 监控走 agentless exec 采样 | 对齐 FinalShell「服务器零安装」卖点；无需服务端配套 |
 | 2026-12-20 | v1.1 评审修订：keepalive/spike 先行/数据连接懒建立/输入批处理/Monaco 懒加载等 10 项采纳 | 二轮评审，见 §10 |
+| 2026-12-21 | 新增 ssh-agent/gpg-agent 转发方案（P7 候选，M1–M3） | russh 0.66 客户端 Handler 已原生提供 `server_channel_open_agent_forward` / `server_channel_open_forwarded_streamlocal` 钩子与 `agent_forward` / `streamlocal_forward` 协商 API，无需 fork；详见 docs/agent-forwarding-plan.md |
 
 ## 10. 方案评审与优化清单（v1.1）
 
@@ -602,7 +603,7 @@ cargo add tauri-plugin-dialog
 | 7 | Tauri capabilities 最小权限审计 | 防未来窗口/插件扩展误用命令 |
 | 8 | 多窗口 | FinalShell 支持多窗口；Tauri 多窗复杂度高，单窗成熟后再评估 |
 | 9 | 远程文件变更监听（编辑期间远端变化提示） | 编辑器体验增强 |
-| 10 | ssh-agent 集成、SFTP sudo 支持 | 高级用户场景，需谨慎设计 |
+| 10 | ssh-agent 集成、SFTP sudo 支持 | 高级用户场景，需谨慎设计；ssh-agent/gpg-agent 转发已出方案（docs/agent-forwarding-plan.md，P7 候选待排期），SFTP sudo 仍延后 |
 
 ### 10.4 其他评审结论（维持现状）
 
