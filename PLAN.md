@@ -560,6 +560,7 @@ cargo add tauri-plugin-dialog
 | 2026-12-20 | 监控走 agentless exec 采样 | 对齐 FinalShell「服务器零安装」卖点；无需服务端配套 |
 | 2026-12-20 | v1.1 评审修订：keepalive/spike 先行/数据连接懒建立/输入批处理/Monaco 懒加载等 10 项采纳 | 二轮评审，见 §10 |
 | 2026-12-21 | 新增 ssh-agent/gpg-agent 转发方案（P7 候选，M1–M3） | russh 0.66 客户端 Handler 已原生提供 `server_channel_open_agent_forward` / `server_channel_open_forwarded_streamlocal` 钩子与 `agent_forward` / `streamlocal_forward` 协商 API，无需 fork；详见 docs/agent-forwarding-plan.md |
+| 2026-12-21 | 新增 agent 认证方案（ssh-agent/gpg-agent 作认证源，P7 候选，A1–A3） | 范围经用户确认：pgp-agent = gpg-agent SSH 模式（统一 agent 协议）；agent 转发纳入本期；russh 0.66 `keys::agent::client::AgentClient` + `authenticate_publickey_with` 现成，详见 docs/agent-auth-plan.md |
 | 2026-12-21 | 删除内置编辑器（P5.1 Monaco，用户决策） | 编辑器是纯 Rust 路线的最大受阻点（Rust 生态无 Monaco 级等价物）且与「下载→本地编辑→上传」工作流重叠；移除前端组件/store/样式/Monaco 依赖 + 后端 sftp_read_file/sftp_write_file 命令与 ops 读写函数，IPC 面收窄 2 个 |
 
 ## 10. 方案评审与优化清单（v1.1）
@@ -604,7 +605,7 @@ cargo add tauri-plugin-dialog
 | 7 | Tauri capabilities 最小权限审计 | 防未来窗口/插件扩展误用命令 |
 | 8 | 多窗口 | FinalShell 支持多窗口；Tauri 多窗复杂度高，单窗成熟后再评估 |
 | 9 | 远程文件变更监听（编辑期间远端变化提示） | 编辑器体验增强 |
-| 10 | ssh-agent 集成、SFTP sudo 支持 | 高级用户场景，需谨慎设计；ssh-agent/gpg-agent 转发已出方案（docs/agent-forwarding-plan.md，P7 候选待排期），SFTP sudo 仍延后 |
+| 10 | ssh-agent 集成、SFTP sudo 支持 | 高级用户场景，需谨慎设计；ssh-agent/gpg-agent 认证（docs/agent-auth-plan.md，A1–A3）与转发（docs/agent-forwarding-plan.md，M1–M3）两方案均已定稿（P7 候选待排期），SFTP sudo 仍延后 |
 
 ### 10.4 其他评审结论（维持现状）
 
