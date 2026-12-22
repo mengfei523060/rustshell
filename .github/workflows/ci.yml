@@ -1,4 +1,4 @@
-# GitHub Actions CI（PLAN P0.5）。入库时请将本文件移至仓库 .github/workflows/ci.yml。
+# GitHub Actions CI（PLAN P0.5 / 改进方案 A2）。2026-12-22 自 sources/ci/ 移入；push/PR main 触发。
 name: CI
 
 on:

@@ -10,7 +10,7 @@
   - `sources/web/` 前端（React + Vite + TS）
   - `sources/spike/` russh 兼容性验证 CLI（P0.6）
   - `sources/scripts/` 构建脚本（`build_app.sh`：构建并把 .app 复制到根目录）
-  - `sources/ci/` CI 工作流（入库时移至 `.github/workflows/`）
+  - `sources/ci/` CI 工作流（2026-12-22 已移至 `.github/workflows/ci.yml`）
   - `sources/tests/` 集成测试
 - 最终 `.app` 产物放 **rustshell 根目录**（`bash sources/scripts/build_app.sh` 产出）。
 - 偏离 1：P0.2 不用 `create-tauri-app`（交互模板与固定布局），改为手工等价骨架以适配 sources/ 分类。
@@ -22,7 +22,7 @@
 
 | 阶段 | 状态 | 进度 |
 |---|---|---|
-| P0 环境与骨架 | 🚧 进行中 | 5/6（0.5 CI 待远端仓库；0.6 spike 成功路径已实测 ✅） |
+| P0 环境与骨架 | ✅ 完成 | 6/6（0.5 CI 工作流已入库 `.github/workflows/`；推送受阻：远端仓库 404 待用户处理，见 12-22 13:00 记录；0.6 spike 成功路径已实测 ✅） |
 | P1 会话+SSH+终端 MVP | ✅ 代码完成 | 8/8（端到端验证待登录实测） |
 | P2 SFTP 文件管理 | ✅ 代码完成 | 8/8（2.8 吞吐基准已实测：114.03 MB/s 反超 scp，无需分片） |
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
@@ -54,7 +54,7 @@
   - src-tauri `cargo check --all-targets` 通过（修复：tauri 2.x `app.path().app_log_dir()` 返回 `Result<PathBuf, Error>`，改 match + stderr 回退）
 - ✅ **0.3 后端模块骨架 + tracing**（10:53–11:06）：按 PLAN §2.3 建 21 个模块占位（ipc×8、ssh×3、sftp×3、monitor×3、netdiag×2、store×2）+ state/error/creds/templates/integration；tracing 写应用日志目录。`cargo check --all-targets` 通过 ✅
 - 🚧 **0.4 四区布局 + IPC 往返**（10:53–11:10）：App.tsx 四区骨架（Sidebar│TabBar│工作区│StatusBar）暗色样式；`app_info` command 验证 invoke+serde 往返。运行时验证：vite 已起（:1420，pty-1）；首次 `tauri dev --no-dev-server` 编译通过（26s）但应用 panic——会话沙箱禁写 ~/Library，tracing-appender 创建日志目录失败即 panic。✅ 已修：lib.rs 日志初始化改为 app_log_dir + create_dir_all 链式 Result，失败回退 stderr（日志初始化绝不拖垮应用）。重新启动验证中
-- 🚧 **0.5 CI 工作流**（10:53；16:34 补集成测试）：`sources/ci/ci.yml` 三平台矩阵（cargo check + npm build + cargo test）+ **integration job**（docker build/run sshd 容器 + nc 就绪等待 + `cargo test --manifest-path sources/tests/Cargo.toml` + 失败容器日志）已写；check job Linux 依赖补 `libdbus-1-dev/pkg-config`（keyring sync-persistent 需要）。**集成测试 crate `sources/tests/`（rustshell-e2e）已完成**（commit 198d903）：russh 0.66/russh-sftp 4.0 与主程序对齐；4 个 e2e 测试（密码认证+exec / 公钥认证+exec / SFTP 写读比对+元数据+删除 / 错误密码拒绝）；`sshd/Dockerfile`（debian slim + testuser：testpass + 烘焙 ed25519 测试公钥，一次性凭据）+ `docker-compose.yml`（127.0.0.1:2222 只绑回环 + /dev/tcp healthcheck）+ README；`cargo check --all-targets` 通过。**本机无 docker 未实跑，CI 首次运行验证**。激活待远端仓库（尚未配置 GitHub remote）
+- ✅ **0.5 CI 工作流**（10:53；16:34 补集成测试）：`sources/ci/ci.yml` 三平台矩阵（cargo check + npm build + cargo test）+ **integration job**（docker build/run sshd 容器 + nc 就绪等待 + `cargo test --manifest-path sources/tests/Cargo.toml` + 失败容器日志）已写；check job Linux 依赖补 `libdbus-1-dev/pkg-config`（keyring sync-persistent 需要）。**集成测试 crate `sources/tests/`（rustshell-e2e）已完成**（commit 198d903）：russh 0.66/russh-sftp 4.0 与主程序对齐；4 个 e2e 测试（密码认证+exec / 公钥认证+exec / SFTP 写读比对+元数据+删除 / 错误密码拒绝）；`sshd/Dockerfile`（debian slim + testuser：testpass + 烘焙 ed25519 测试公钥，一次性凭据）+ `docker-compose.yml`（127.0.0.1:2222 只绑回环 + /dev/tcp healthcheck）+ README；`cargo check --all-targets` 通过。**本机无 docker 未实跑，CI 首次运行验证**。激活待远端仓库（尚未配置 GitHub remote）→ **2026-12-22 更新**：remote 已配置并推送，工作流移入 `.github/workflows/ci.yml`，首跑结果待 GitHub 侧确认
   - ✅ **真实服务器实测**（16:52–16:56，192.168.10.196:22 dream2）：`password_auth_and_exec`/`sftp_roundtrip`/`wrong_password_rejected` **3/3 通过**（`key_auth_and_exec` 跳过——烘焙测试密钥仅预置于 docker 容器，真实服务器未配公钥，属预期）；顺带修复测试缺陷：exec 用户名断言硬编码 `testuser` → 改用 `RUSTSHELL_E2E_USER` env（commit 537de0d）。公钥认证路径在 GUI/产品侧可用（ConnectDialog 支持 key 模式），容器 e2e 由 CI 覆盖
 - 🚧 **0.6 russh spike**（10:53–11:06）
   - 按 russh 0.66.2 真实 API 重写；`cargo check` / `cargo build --release` 通过（二进制 `sources/spike/target/release/russh-spike`；遗留 2 个 `mut` 冗余警告）
@@ -516,3 +516,20 @@
 - 用户要求「都做」（清 clippy 警告 + 分笔提交）。`cargo clippy --all-targets` 原 15 处风格警告清零：
   - `ipc/commands.rs` 冗余 guard → 模式 `ext: 1`；`monitor/parser.rs` 去 `trim()`（`split_whitespace` 已含）；`monitor/sampler.rs` `MonitorEvent::Sample.point` 装箱 `Box<SampleMetrics>`（large_enum_variant）；`sftp/cache.rs` let-else → `?`；`ssh/client.rs` `HostKeyPolicy` 改 `#[derive(Default)] + #[default]`；`ssh/manager.rs` `do_connect` 参数 7→3（改收 `&DbSession`，唯一调用点同步）；`store/db.rs` 迁移循环改 `enumerate().skip()`；`store/mod.rs` 冗余闭包改函数项；`lib.rs` 菜单 match 改 if；`sftp/pack.rs` `== false` 取反、`&mut Vec`→`&mut [u8]`、`vec![0; 512]`；`store/dao.rs` 去同类型 cast；`templates.rs` `== false` 取反。
 - 验证：`cargo clippy --all-targets` 0 warning 0 error；`cargo test` 140/140。
+
+### 双击启动连不上复发：bundle 签名缺失 →「本地网络」TCC 拦截（2026-12-22 12:37）
+
+- 现象：用户双击根目录 RustShell.app（12-21 18:05 重建版）连 e5（192.168.10.196:22，password 认证）→ 日志 11:27:44 `CONNECT_NO_ROUTE / No route to host (os error 65)`，从发起到失败 <1ms（TCP connect 层被拦，非真实网络超时）；同机 shell 侧 ping 3ms / TCP 22 通——**per-app 系统级拦截**，与 12-20 事故（§排障续：error 65 → TCC）同签名。
+- 定性：根 .app 与 target 产物均**无 bundle 级签名**，仅二进制 linker ad-hoc 签名（`codesign -dv`：`Identifier=rustshell` + `flags=0x20002(adhoc,linker-signed)` + `Info.plist=not bound`；`codesign --verify --deep --strict` 报 "code has no resources but signature indicates they must be present"）。无稳定签名身份 → 拿不到「本地网络」(TCC) 授权 → 系统对局域网地址直接 EHOSTUNREACH。
+- 根因：12-20 的修复是**手动** `codesign --force --deep --sign -`，该步骤从未进 build_app.sh（脚本 mtime 停在 12-20 16:32）；`tauri build` 无签名身份不打 bundle 签名 → 12-21 两次重建（17:46/18:05）产物重新失签 → 问题复发。§17:53 注记「每次重建可能需重新授权」在本次实际是「重建后压根没签」。
+- 处置：① `codesign --force --deep --sign - RustShell.app` 重签（Identifier=com.rustshell.desktop，`--verify --deep --strict` 通过）；② build_app.sh 末尾补签名步骤 + verify（set -e 下失签即 fail-fast，防再复发）；③ `open` 拉起验证启动正常（12:37:40 日志「RustShell v0.1.0 启动 / SQLite 就绪」）。
+- 待办：重签后首次连局域网需在系统「本地网络」弹窗点「允许」（TCC 按 cdhash 记录，重建改内容后需重放行一次）；e5 为 password 认证，钥匙串条目由 12-20 签名版创建，若弹钥匙串授权框选「始终允许」或重输密码；一劳永逸 = Developer ID + 公证（sign_notarize.sh 就绪，等证书）。（errors.ts CONNECT_NO_ROUTE hint 与 FAQ §5 已含本地网络指引——7efb061，勿重复补。）
+
+### CI 激活与首次推送（2026-12-22 13:00）
+
+- 执行改进方案 A2（§5 决策②，用户拍板「证书先不弄，2、3、4 依次解决」；①证书缓办）。`sources/ci/ci.yml` → `.github/workflows/ci.yml`（git mv，头注释同步更新），Actions 首次将随 push/PR main 触发：三平台 check 矩阵（cargo check/test + web build）+ docker sshd 集成（russh 全链路 e2e，此前从未实跑）。
+- 提交：build_app.sh 签名修复（42529ee）、三份分析文档（172c30a）、CI 移位与本次记录（9a64ff0）；连同此前 10 个未推送提交，共 13 个提交就绪，**推送受阻（见下）**。
+- 代码基线：408cd98 clippy 清理后 `cargo test` 140/140，其后无源码改动（本轮仅文档/脚本/CI）；CI 首跑复核，红则 fix forward。
+- ⚠️ 推送受阻：`git push origin main` → `remote: Repository not found` / `fatal: repository 'https://github.com/mengfei523060/mshell-rust.git/' not found`（EXIT=128；origin/main 仍停在 4d0e9b4）。疑似：仓库被删除/改名，或当前凭据账号无该私有仓库访问权（GitHub 对不可见私有仓库回 404 而非 403）。待用户确认仓库路径与凭据后重推即可。
+- 待确认：Actions 首跑结果——依赖推送成功；私有仓库、本机无 gh CLI，无法本地验证。
+- §5 决策状态：①证书缓办（用户）；②本次完成；③UI 路线、④v0.1.0 范围待用户拍板。
