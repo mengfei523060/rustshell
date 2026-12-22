@@ -1,6 +1,7 @@
 // 传输面板（P2.3，PLAN §2.5；P5.4 暂停/恢复 + 失败筛选）：任务列表 +
 // 进度/速度 + 取消/重试/暂停/恢复。
-// 模态框（复用 .modal-mask/.modal 样式）；数据源 = transfers store 镜像，
+// 右侧抽屉（复用 QuickBar 的 .quick-mask/.quick-bar 样式，与快捷抽屉一致）；
+// 数据源 = transfers store 镜像，
 // 进度由 App 级事件订阅（rustshell://transfer）增量驱动。
 import { useEffect, useState } from "react";
 import type { TransferTask } from "../../ipc/client";
@@ -99,9 +100,9 @@ export default function TransferPanel() {
   const visible = tasks.filter((t) => inFilter(t, filter));
 
   return (
-    <div className="modal-mask" onClick={() => setOpen(false)}>
+    <div className="quick-mask" onClick={() => setOpen(false)}>
       <div
-        className="modal transfer-modal"
+        className="quick-bar transfer-bar"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-title">

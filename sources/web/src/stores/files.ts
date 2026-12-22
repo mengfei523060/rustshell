@@ -13,7 +13,6 @@ interface FilesState {
   /** 面板绑定的会话（null = 未绑定/无激活会话） */
   sessionId: string | null;
   /** 面板是否展开（App 布局用） */
-  open: boolean;
   /** 当前目录绝对路径（null = 未载入） */
   cwd: string | null;
   /** 目录栈（上级导航用；栈顶 = 当前） */
@@ -29,7 +28,6 @@ interface FilesState {
   /** P2.5：OSC 7 跟随开关（终端 cd → 文件面板跳转；FinalShell 同屏形态） */
   follow: boolean;
 
-  setOpen: (open: boolean) => void;
   setFollow: (follow: boolean) => void;
   /** P2.5：OSC 7 跟随入口——绑定同会话 + 跟随开 + 数据连接就绪 + cwd 变化才跳转 */
   followCwd: (sessionId: string, cwd: string) => Promise<void>;
@@ -91,7 +89,6 @@ export function sortEntries(
 
 export const useFiles = create<FilesState>((set, get) => ({
   sessionId: null,
-  open: true,
   cwd: null,
   history: [],
   entries: [],
@@ -102,7 +99,6 @@ export const useFiles = create<FilesState>((set, get) => ({
   dataConn: null,
   follow: true,
 
-  setOpen: (open) => set({ open }),
 
   setFollow: (follow) => set({ follow }),
 

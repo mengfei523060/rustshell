@@ -921,8 +921,8 @@ body {
 
 /* ---- P2.3 传输面板 + 拖拽上传 ---- */
 
-.transfer-modal {
-  width: 560px;
+.quick-bar.transfer-bar {
+  width: 480px;
 }
 
 .transfer-empty {

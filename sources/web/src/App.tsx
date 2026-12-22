@@ -47,8 +47,6 @@ export default function App() {
   useEffect(() => {
     if (activeId && activeCwd) void useFiles.getState().followCwd(activeId, activeCwd);
   }, [activeId, activeCwd]);
-  const filesOpen = useFiles((s) => s.open);
-  const setFilesOpen = useFiles((s) => s.setOpen);
   const bindFiles = useFiles((s) => s.bind);
   const transfersOpen = useTransfers((s) => s.open);
   const setTransfersOpen = useTransfers((s) => s.setOpen);
@@ -184,8 +182,8 @@ export default function App() {
     };
   }, []);
 
-  // 文件面板布局（P2.7）：打开时终端/文件垂直分屏（SplitPane 可拖比例+持久化），
-  // 关闭时工作区独占。workspace 内容两处复用，提取为变量。
+  // 文件面板布局（P2.7）：终端/文件垂直分屏常驻（SplitPane 可拖比例+持久化），
+  // 无开关按钮，文件窗口默认一直打开。workspace 内容提取为变量复用。
   const workspace = (
     <section className={`workspace${tabs.length > 0 ? " workspace-term" : ""}`}>
       {tabs.length > 0 ? (
@@ -262,15 +260,6 @@ export default function App() {
             传输
           </button>
           <button
-            className={`tool-btn file-toggle${filesOpen ? " active" : ""}`}
-            disabled={!active}
-            title="切换文件面板（SFTP）"
-            aria-pressed={filesOpen}
-            onClick={() => setFilesOpen(!filesOpen)}
-          >
-            文件
-          </button>
-          <button
             className={`tool-btn file-toggle${quickOpen ? " active" : ""}`}
             title="切换快捷命令抽屉（点击填入当前终端）"
             aria-pressed={quickOpen}
@@ -289,16 +278,12 @@ export default function App() {
         </nav>
         {/* P4.5 命令补全输入框：三源模糊补全，回车写入活动终端（终端外本地输入） */}
         <CommandInput />
-        {filesOpen && active ? (
-          <SplitPane
-            storageKey="rustshell.layout.split"
-            defaultBottom={240}
-            top={workspace}
-            bottom={<FileBrowser />}
-          />
-        ) : (
-          workspace
-        )}
+        <SplitPane
+          storageKey="rustshell.layout.split"
+          defaultBottom={240}
+          top={workspace}
+          bottom={<FileBrowser />}
+        />
       </div>
       <TransferPanel />
       <QuickBar />
