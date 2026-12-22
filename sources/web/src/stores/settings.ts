@@ -28,6 +28,7 @@ export const DEFAULT_FONT_FAMILY =
 export const FONT_SIZE_RANGE: [number, number] = [8, 28];
 export const LINE_HEIGHT_RANGE: [number, number] = [1.0, 2.0];
 export const CONCURRENCY_RANGE: [number, number] = [1, 10];
+export const INTERVAL_RANGE: [number, number] = [1, 60]; // 秒
 
 function clamp(n: number, [lo, hi]: [number, number]): number {
   if (!Number.isFinite(n)) return lo;
@@ -42,6 +43,8 @@ interface SettingsState {
   fontSize: number;
   lineHeight: number;
   fontFamily: string;
+  /** 监控采样间隔（秒；monitor.intervalSec → monitor store intervalMs） */
+  monitorIntervalSec: number;
   /** 传输队列并发（transfer.concurrency；重启生效，UI 注记） */
   transferConcurrency: number;
   /** 快捷键映射（P6.13；settings 键 "shortcuts"，JSON 对象） */
@@ -53,7 +56,7 @@ interface SettingsState {
   error: string | null;
 
   setOpen: (open: boolean) => void;
-  /** 首次加载：读全部设置键 + 应用主题 CSS。 */
+  /** 首次加载：读全部设置键 + 应用主题 CSS + 同步监控间隔。 */
   load: () => Promise<void>;
   /** 应用主题（CSS 变量 + 持久化）。 */
   setTheme: (t: Theme) => Promise<void>;
@@ -64,6 +67,8 @@ interface SettingsState {
   setFontSize: (n: number) => Promise<void>;
   setLineHeight: (n: number) => Promise<void>;
   setFontFamily: (s: string) => Promise<void>;
+  /** 采样间隔（秒）：持久化 + 立即同步监控 store（采样中自动重启）。 */
+  setMonitorIntervalSec: (n: number) => Promise<void>;
   setTransferConcurrency: (n: number) => Promise<void>;
   /** 自定义快捷键：校验（必需键拒绝）→ 持久化整份映射。返回错误（成功 null）。 */
   setShortcut: (action: ShortcutAction, combo: string) => Promise<string | null>;
@@ -94,6 +99,7 @@ export const useSettings = create<SettingsState>((set, get) => ({
   fontSize: 13,
   lineHeight: 1.2,
   fontFamily: DEFAULT_FONT_FAMILY,
+  monitorIntervalSec: 3,
   transferConcurrency: 3,
   shortcuts: defaultShortcuts(),
   loaded: false,
@@ -137,6 +143,11 @@ export const useSettings = create<SettingsState>((set, get) => ({
       if (all["terminal.fontFamily"]) {
         patch.fontFamily = all["terminal.fontFamily"];
       }
+      // 采样间隔（秒）
+      const iv = Number(all["monitor.intervalSec"]);
+      if (Number.isFinite(iv)) {
+        patch.monitorIntervalSec = clamp(iv, INTERVAL_RANGE);
+      }
       // 传输并发
       const cc = Number(all["transfer.concurrency"]);
       if (Number.isFinite(cc)) {
@@ -157,8 +168,9 @@ export const useSettings = create<SettingsState>((set, get) => ({
       }
       patch.loaded = true;
       set(patch);
-      // 应用主题 CSS
+      // 应用主题 CSS + 同步监控间隔（monitor store 采样中会自动以新间隔重启）
       applyThemeCss(get().theme);
+      void syncMonitorInterval(get().monitorIntervalSec);
     } catch (e) {
       set({ loaded: true, error: parseError(String(e)).detail });
     }
@@ -211,6 +223,14 @@ export const useSettings = create<SettingsState>((set, get) => ({
     if (err) set({ error: err });
   },
 
+  setMonitorIntervalSec: async (n) => {
+    const v = clamp(Math.round(n), INTERVAL_RANGE);
+    set({ monitorIntervalSec: v });
+    const err = await persist("monitor.intervalSec", String(v));
+    if (err) set({ error: err });
+    await syncMonitorInterval(v);
+  },
+
   setTransferConcurrency: async (n) => {
     const v = clamp(Math.round(n), CONCURRENCY_RANGE);
     set({ transferConcurrency: v });
@@ -235,4 +255,10 @@ function parseJsonOrThrow(json: string): unknown {
   } catch {
     throw new Error("主题 JSON 解析失败（非法 JSON）");
   }
+}
+
+/** 采样间隔同步到监控 store（懒导入避免循环依赖：monitor 不依赖 settings）。 */
+async function syncMonitorInterval(sec: number): Promise<void> {
+  const { useMonitor } = await import("./monitor");
+  useMonitor.getState().setIntervalMs(sec * 1000);
 }

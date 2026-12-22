@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { confirm as dialogConfirm } from "@tauri-apps/plugin-dialog";
 import {
@@ -12,6 +12,7 @@ import {
 import SessionTree from "./components/session/SessionTree";
 import TerminalView from "./components/terminal/TerminalView";
 import FileBrowser from "./components/files/FileBrowser";
+import ServerStatusCard from "./components/monitor/ServerStatusCard";
 import QuickBar from "./components/commands/QuickBar";
 import CommandInput from "./components/commands/CommandInput";
 import SplitPane from "./components/layout/SplitPane";
@@ -21,6 +22,7 @@ import { useSessions } from "./stores/sessions";
 import { useTerminals } from "./stores/terminals";
 import { useFiles } from "./stores/files";
 import { useTransfers } from "./stores/transfers";
+import { useMonitor } from "./stores/monitor";
 import { usePing } from "./stores/ping";
 import { useCommands } from "./stores/commands";
 import { useSettings } from "./stores/settings";
@@ -135,6 +137,22 @@ export default function App() {
     pingSync(tabs.map((t) => t.sessionId));
   }, [tabs, pingSync]);
 
+  // P6.10：侧栏状态卡自动采样——活动标签终端 ready 后自动启动一次监控
+  // （每会话仅一次，用户手动停止后不强制重启）；切换活动标签时若采样器
+  // 仍在运行则跟随切换（单采样器语义，与 monitor store 一致）。
+  const autoMonitored = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!activeId || active?.status !== "ready") return;
+    const m = useMonitor.getState();
+    if (m.sessionId === activeId) return;
+    if (!autoMonitored.current.has(activeId)) {
+      autoMonitored.current.add(activeId);
+      void m.start(activeId);
+      return;
+    }
+    if (m.status === "sampling") void m.start(activeId);
+  }, [activeId, active]);
+
   // P6.13 快捷键系统：App 级 window keydown 分发（组合键可在设置中心自定义，
   // 必需键保留不可绑定）；标签动作处理器在此注册，终端搜索由 TerminalView 注册。
   useEffect(() => {
@@ -204,6 +222,7 @@ export default function App() {
   return (
     <div className="app">
       <aside className="sidebar">
+        <ServerStatusCard activeId={activeId} />
         <SessionTree />
       </aside>
       <div className="main">
