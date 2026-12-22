@@ -40,6 +40,14 @@ pub fn log_dir(app: AppHandle) -> Result<String, String> {
     Ok(dir.display().to_string())
 }
 
+/// 前端异常上报（ErrorBoundary / 全局捕获）→ 写同一份日志文件。
+/// 黑屏静默故障治理：render 期异常等无 ErrorBoundary 时整树卸载、界面纯黑且无日志；
+/// 上报后 rustshell.log 可取到完整堆栈。前端已截断 4000 字符。
+#[tauri::command]
+pub fn report_client_error(message: String) {
+    tracing::error!(target: "rustshell::client", "前端异常：{message}");
+}
+
 /// 一键导出日志：把最新一份日志复制到 `save_path`（tauri-plugin-dialog 保存框选出的路径）。
 /// 返回实际写出的路径。
 #[tauri::command]

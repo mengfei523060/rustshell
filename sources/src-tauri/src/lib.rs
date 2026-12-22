@@ -328,6 +328,7 @@ pub fn run() {
             // P6.8 日志与排障
             ipc::logs::log_dir,
             ipc::logs::export_logs,
+            ipc::logs::report_client_error,
             // P1.4 连接核心（PLAN §2.5）
             ipc::sessions::test_connection,
             ipc::sessions::connect_session,
