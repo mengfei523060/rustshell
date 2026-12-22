@@ -40,8 +40,10 @@ const EMIT_INTERVAL: Duration = Duration::from_millis(100);
 /// 传输进度事件名（全局，所有任务共用；载荷带 taskId）。
 pub const TRANSFER_EVENT: &str = "rustshell://transfer";
 
+// 注意：变体不加 rename_all——前端 kindBadge/状态映射按 PascalCase 匹配
+// （"Upload"/"PackUpload"/"Queued"…）；camelCase 会序列化成 "upload"/"packUpload"
+// 导致前端徽标查表 undefined 直接渲染崩溃（黑屏事故根因，2026-12-22）。
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub enum TransferKind {
     Upload,
     Download,
@@ -52,7 +54,6 @@ pub enum TransferKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub enum TransferStatus {
     Queued,
     Running,
@@ -829,6 +830,29 @@ pub fn remote_parent(dst: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 线格式契约：前端按 PascalCase 匹配 kind/status（kindBadge/STATUS_TEXT/inFilter）。
+    /// serde 若给枚举加 rename_all="camelCase" 会序列化成 "packUpload" 等，
+    /// 前端查表 undefined 直接渲染崩溃（2026-12-22 黑屏事故）。此测试钉死契约。
+    #[test]
+    fn wire_format_is_pascal_case() {
+        assert_eq!(
+            serde_json::to_string(&TransferKind::PackUpload).unwrap(),
+            "\"PackUpload\""
+        );
+        assert_eq!(
+            serde_json::to_string(&TransferKind::Upload).unwrap(),
+            "\"Upload\""
+        );
+        assert_eq!(
+            serde_json::to_string(&TransferStatus::Running).unwrap(),
+            "\"Running\""
+        );
+        assert_eq!(
+            serde_json::to_string(&TransferStatus::Queued).unwrap(),
+            "\"Queued\""
+        );
+    }
 
     #[test]
     fn join_remote_handles_edges() {

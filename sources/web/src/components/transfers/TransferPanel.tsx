@@ -52,6 +52,9 @@ function kindBadge(kind: TransferTask["kind"]): { icon: string; title: string } 
       return { icon: "📦↑", title: "打包上传" };
     case "PackDownload":
       return { icon: "📦↓", title: "打包下载" };
+    default:
+      // 防御：线格式一旦再漂移，徽标退化为占位符而不是整树渲染崩溃（黑屏事故教训）。
+      return { icon: "•", title: String(kind) };
   }
 }
 
@@ -150,7 +153,7 @@ export default function TransferPanel() {
                     <span className="transfer-meta">
                       {pct}% · {formatSpeed(speeds[t.id] ?? 0)} ·{" "}
                       <span className={`tstatus ts-${t.status.toLowerCase()}`}>
-                        {STATUS_TEXT[t.status]}
+                        {STATUS_TEXT[t.status] ?? t.status}
                       </span>
                       {t.error && (
                         <span className="transfer-err" title={t.error}>
