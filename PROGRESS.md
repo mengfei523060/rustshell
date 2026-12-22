@@ -22,7 +22,7 @@
 
 | 阶段 | 状态 | 进度 |
 |---|---|---|
-| P0 环境与骨架 | ✅ 完成 | 6/6（0.5 CI 工作流已入库 `.github/workflows/`；推送受阻：远端仓库 404 待用户处理，见 12-22 13:00 记录；0.6 spike 成功路径已实测 ✅） |
+| P0 环境与骨架 | ✅ 完成 | 6/6（0.5 CI 工作流已入库 `.github/workflows/`，12 提交已推送至重建仓库 `mengfei523060/rustshell`；余 CI 移位提交待 PAT `workflow` scope，见 12-22 13:00 记录；0.6 spike 成功路径已实测 ✅） |
 | P1 会话+SSH+终端 MVP | ✅ 代码完成 | 8/8（端到端验证待登录实测） |
 | P2 SFTP 文件管理 | ✅ 代码完成 | 8/8（2.8 吞吐基准已实测：114.03 MB/s 反超 scp，无需分片） |
 | P3 监控与网络诊断 | ✅ 代码完成 | 6/6（运行时验收待 GUI/B1） |
@@ -525,11 +525,11 @@
 - 处置：① `codesign --force --deep --sign - RustShell.app` 重签（Identifier=com.rustshell.desktop，`--verify --deep --strict` 通过）；② build_app.sh 末尾补签名步骤 + verify（set -e 下失签即 fail-fast，防再复发）；③ `open` 拉起验证启动正常（12:37:40 日志「RustShell v0.1.0 启动 / SQLite 就绪」）。
 - 待办：重签后首次连局域网需在系统「本地网络」弹窗点「允许」（TCC 按 cdhash 记录，重建改内容后需重放行一次）；e5 为 password 认证，钥匙串条目由 12-20 签名版创建，若弹钥匙串授权框选「始终允许」或重输密码；一劳永逸 = Developer ID + 公证（sign_notarize.sh 就绪，等证书）。（errors.ts CONNECT_NO_ROUTE hint 与 FAQ §5 已含本地网络指引——7efb061，勿重复补。）
 
-### CI 激活与首次推送（2026-12-22 13:00）
+### CI 激活与首次推送（2026-12-22 13:00–13:20）
 
 - 执行改进方案 A2（§5 决策②，用户拍板「证书先不弄，2、3、4 依次解决」；①证书缓办）。`sources/ci/ci.yml` → `.github/workflows/ci.yml`（git mv，头注释同步更新），Actions 首次将随 push/PR main 触发：三平台 check 矩阵（cargo check/test + web build）+ docker sshd 集成（russh 全链路 e2e，此前从未实跑）。
 - 提交：build_app.sh 签名修复（42529ee）、三份分析文档（172c30a）、CI 移位与本次记录（9a64ff0）；连同此前 10 个未推送提交，共 13 个提交就绪，**推送受阻（见下）**。
 - 代码基线：408cd98 clippy 清理后 `cargo test` 140/140，其后无源码改动（本轮仅文档/脚本/CI）；CI 首跑复核，红则 fix forward。
-- ⚠️ 推送受阻：`git push origin main` → `remote: Repository not found` / `fatal: repository 'https://github.com/mengfei523060/mshell-rust.git/' not found`（EXIT=128；origin/main 仍停在 4d0e9b4）。疑似：仓库被删除/改名，或当前凭据账号无该私有仓库访问权（GitHub 对不可见私有仓库回 404 而非 403）。待用户确认仓库路径与凭据后重推即可。
-- 待确认：Actions 首跑结果——依赖推送成功；私有仓库、本机无 gh CLI，无法本地验证。
-- §5 决策状态：①证书缓办（用户）；②本次完成；③UI 路线、④v0.1.0 范围待用户拍板。
+- ✅ 远端仓库与推送（13:05–13:19 解决）：原 remote `mshell-rust` 持续 `Repository not found`（git 与匿名 HTTP 双端 404；钥匙串凭据账号 mengfei523060 本身有效）→ 旧仓库已被删除。用户 13:05 重建公开空仓库 `mengfei523060/rustshell`（与本地目录同名），`git remote set-url` 后全量推送 13 提交被拒：`refusing to allow a Personal Access Token to create or update workflow .github/workflows/ci.yml without workflow scope`（PAT 缺 `workflow` scope）。改拆分推送：前 12 提交（不含 workflow 路径改动）`git push -u origin 172c30a:refs/heads/main` 成功，远端 main=172c30a；余 1639268（CI 移位）与本记录提交待 PAT 补 scope 后推送。
+- 待办/待确认：① PAT 补 `workflow` scope 后推送剩余提交 → Actions 首跑触发；新仓库公开，`https://api.github.com/repos/mengfei523060/rustshell/actions/runs` 可匿名查询运行状态（本机无 gh CLI）。② 若改发新 token 需同步更新钥匙串条目（`git credential-osxkeychain` erase/store），否则 401。
+- §5 决策状态（2026-12-22 用户拍板）：①证书缓办；②执行中——12 提交已推送，余 1 提交（CI 移位）阻于 PAT `workflow` scope，补后推送并验证 CI 首跑；③**Tauri 现状继续 + 先抽 rustshell-core**（1–2 天，两条 UI 路线都受益的无悔动作；swiftterm 原生重写留档 docs/swiftterm-ui-route-analysis.md，原生体验成为优先项时先跑 Phase S spike）；④**v0.1.0 macOS-first**（证书缓办无法公证、Win/Linux 从未实机验证；CI 三平台构建保留为代码健康信号，A3 转发布后项）。③④已同步 PLAN §9 与改进方案 §5。

@@ -127,6 +127,8 @@
 | 3 | **UI 路线**：Tauri 现状 vs swiftterm spike？ | 决定 C1/C2 与 GUI 类投入；拍板前只做路线无关项 |
 | 4 | **v0.1.0 范围**：三平台首发，还是 macOS-first？ | 决定 A3 是发布门还是发布后项 |
 
+**已拍板（2026-12-22，用户）**：① 证书缓办（A1 签名+公证、A5 自动更新、Gatekeeper 分发顺延，证书到位后按 §4「证书到位后」清单恢复）；② 已执行——旧仓库 `mshell-rust` 已被删除，重建为公开仓库 `mengfei523060/rustshell`，12 提交已推送；余 CI 移位提交阻于 PAT 缺 `workflow` scope，补齐后推送（详见 PROGRESS 12-22 13:00 记录）；③ Tauri 现状继续，先抽 `rustshell-core`（C5，两条路线都受益的无悔动作）；swiftterm 原生重写留档（docs/swiftterm-ui-route-analysis.md），原生体验成为优先项时先跑 Phase S spike（吞吐/IME 门禁，2–3 天）再决定投入；④ v0.1.0 macOS-first（A3 转为发布后项；CI 三平台构建保留为代码健康信号）。
+
 ## 6. 明确不做（范围蔓延防线）
 
 - Zmodem / RDP / 云同步 / 海外加速（PLAN 已裁剪，维持）；

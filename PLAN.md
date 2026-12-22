@@ -562,6 +562,9 @@ cargo add tauri-plugin-dialog
 | 2026-12-21 | 新增 ssh-agent/gpg-agent 转发方案（P7 候选，M1–M3） | russh 0.66 客户端 Handler 已原生提供 `server_channel_open_agent_forward` / `server_channel_open_forwarded_streamlocal` 钩子与 `agent_forward` / `streamlocal_forward` 协商 API，无需 fork；详见 docs/agent-forwarding-plan.md |
 | 2026-12-21 | 新增 agent 认证方案（ssh-agent/gpg-agent 作认证源，P7 候选，A1–A3） | 范围经用户确认：pgp-agent = gpg-agent SSH 模式（统一 agent 协议）；agent 转发纳入本期；russh 0.66 `keys::agent::client::AgentClient` + `authenticate_publickey_with` 现成，详见 docs/agent-auth-plan.md |
 | 2026-12-21 | 删除内置编辑器（P5.1 Monaco，用户决策） | 编辑器是纯 Rust 路线的最大受阻点（Rust 生态无 Monaco 级等价物）且与「下载→本地编辑→上传」工作流重叠；移除前端组件/store/样式/Monaco 依赖 + 后端 sftp_read_file/sftp_write_file 命令与 ops 读写函数，IPC 面收窄 2 个 |
+| 2026-12-22 | Developer ID 证书缓办（改进方案 §5①） | 用户决策「证书先不弄」；A1 签名+公证、A5 自动更新、Gatekeeper 分发顺延，证书到位后按改进方案 §4「证书到位后」清单恢复 |
+| 2026-12-22 | UI 路线：Tauri 现状继续，先抽 rustshell-core（改进方案 §5③） | 用户决策；core 抽取（C5）是两条 UI 路线都受益的无悔动作；swiftterm 原生重写留档（docs/swiftterm-ui-route-analysis.md），原生体验成为优先项时先跑 Phase S spike（吞吐/IME 门禁）再决定投入 |
+| 2026-12-22 | v0.1.0 范围：macOS-first（改进方案 §5④） | 用户决策；证书缓办无法公证，Win/Linux 从未实机验证；CI 三平台构建保留为代码健康信号，A3 转为发布后项 |
 
 ## 10. 方案评审与优化清单（v1.1）
 
