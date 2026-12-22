@@ -228,4 +228,3 @@ export const useFiles = create<FilesState>((set, get) => ({
 // 栈顶去重，后退目标不在栈顶会压栈——故这里手动重置栈后载入）。
 // 为保持 loadDir 语义单一，up 的实现改为：先截栈，再载入目标（loadDir 会把
 // 目标压回栈顶——正好等于截栈后的状态），无需额外方法。
-export {};
