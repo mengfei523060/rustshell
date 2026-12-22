@@ -86,11 +86,14 @@ interface RowProps {
 
 function Row({ label, value, extra, spark }: RowProps) {
   return (
-    <div className="sc-row">
-      <span className="sc-label">{label}</span>
-      <span className="sc-value">{value}</span>
-      {extra}
-      {spark}
+    // 两行布局：第一行标签+数值+附加信息，第二行 sparkline 独占（对齐数值列）
+    <div className="sc-rowgrp">
+      <div className="sc-row">
+        <span className="sc-label">{label}</span>
+        <span className="sc-value">{value}</span>
+        {extra}
+      </div>
+      {spark ? <div className="sc-spark-row">{spark}</div> : null}
     </div>
   );
 }

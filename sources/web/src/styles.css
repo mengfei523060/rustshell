@@ -2055,6 +2055,13 @@ body {
   gap: 6px;
   min-width: 0;
 }
+.sc-rowgrp {
+  margin-bottom: 6px;
+}
+.sc-spark-row {
+  display: flex;
+  margin: 2px 0 0 40px;
+}
 .sc-label {
   color: var(--fg-dim);
   width: 34px;
