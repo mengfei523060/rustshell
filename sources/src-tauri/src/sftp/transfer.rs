@@ -438,18 +438,20 @@ pub async fn enqueue_download(
     local_dir: &str,
 ) -> Result<Vec<String>, SshError> {
     let meta = sftp.metadata(remote).await.map_err(sftp_err)?;
-    let mut files: Vec<(String /*rel*/, u64 /*size*/)> = Vec::new();
-    if meta.is_dir() {
-        walk_remote(&sftp, remote, "", &mut files).await?;
-    } else {
-        let name = remote
-            .rsplit('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("download")
-            .to_string();
-        files.push((name, meta.size.unwrap_or(0)));
+    let is_dir = meta.is_dir();
+    let mut walked: Vec<(String /*rel*/, u64 /*size*/)> = Vec::new();
+    if is_dir {
+        walk_remote(&sftp, remote, "", &mut walked).await?;
     }
+    let single_name = remote
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("download")
+        .to_string();
+    // (rel, src, size)：单文件 src = remote 本身（历史 bug：remote+basename 拼成
+    // 重复路径，SFTP 报 No such file——下载单文件必失败）。
+    let files = expand_download(remote, is_dir, &walked, &single_name, meta.size.unwrap_or(0));
     if files.is_empty() {
         return Err(SshError::Other(format!(
             "目录「{remote}」为空，无可下载文件"
@@ -457,13 +459,13 @@ pub async fn enqueue_download(
     }
 
     let mut ids = Vec::with_capacity(files.len());
-    for (rel, size) in files {
+    for (rel, src, size) in files {
         let dst = join_local(local_dir, &rel);
         let task = tm
             .register(
                 session_id.to_string(),
                 TransferKind::Download,
-                remote_rel(remote, &rel),
+                src,
                 dst,
                 size,
             )
@@ -479,6 +481,29 @@ pub async fn enqueue_download(
         ));
     }
     Ok(ids)
+}
+
+/// 下载文件清单展开：(rel, src, size)。目录递归结果 rel 为目录内相对路径，
+/// src = remote 目录 + rel；单文件 rel = basename，src = remote 全路径本身。
+fn expand_download(
+    remote: &str,
+    is_dir: bool,
+    walked: &[(String, u64)],
+    single_name: &str,
+    single_size: u64,
+) -> Vec<(String, String, u64)> {
+    if is_dir {
+        walked
+            .iter()
+            .map(|(rel, size)| (rel.clone(), remote_rel(remote, rel), *size))
+            .collect()
+    } else {
+        vec![(
+            single_name.to_string(),
+            remote.to_string(),
+            single_size,
+        )]
+    }
 }
 
 /// 上传入队：`local_paths` 中目录递归展开；`remote_dir` 为目标目录。
@@ -873,6 +898,31 @@ mod tests {
         assert_eq!(remote_rel("/data/logs", "app.log"), "/data/logs/app.log");
         assert_eq!(remote_rel("/data/logs/", "app.log"), "/data/logs/app.log");
         assert_eq!(remote_rel("/data", "sub/x.log"), "/data/sub/x.log");
+    }
+
+    /// 回归：单文件下载 src 必须是 remote 本身（历史 bug 拼成 remote/basename 重复路径）。
+    #[test]
+    fn expand_download_single_file_src_is_remote_itself() {
+        let files = expand_download(
+            "/home/dream2/副本车辆技术档案.docx",
+            false,
+            &[],
+            "副本车辆技术档案.docx",
+            14,
+        );
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].1, "/home/dream2/副本车辆技术档案.docx");
+        assert_eq!(files[0].0, "副本车辆技术档案.docx");
+        assert!(!files[0].1.contains("副本车辆技术档案.docx/"));
+    }
+
+    /// 目录下载：src = remote + 相对路径，保留结构。
+    #[test]
+    fn expand_download_dir_src_is_remote_plus_rel() {
+        let walked = vec![("a/b.txt".to_string(), 3u64)];
+        let files = expand_download("/home/dream2/dir", true, &walked, "dir", 0);
+        assert_eq!(files[0].1, "/home/dream2/dir/a/b.txt");
+        assert_eq!(files[0].0, "a/b.txt");
     }
 
     #[test]
