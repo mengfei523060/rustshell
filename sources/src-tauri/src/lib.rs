@@ -256,8 +256,14 @@ pub fn run() {
                     MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder,
                 };
                 let pkg = app.package_info().name.clone();
+                // 菜单栏设置入口：应用菜单「设置…」（⌘,），转事件给前端开设置中心。
+                let settings_item = MenuItemBuilder::with_id("menu-settings", "设置…")
+                    .accelerator("COMMAND+,")
+                    .build(app)?;
                 let app_menu = SubmenuBuilder::new(app, pkg.clone())
                     .item(&PredefinedMenuItem::about(app, Some("关于 RustShell"), None)?)
+                    .separator()
+                    .item(&settings_item)
                     .separator()
                     .item(&PredefinedMenuItem::services(app, Some("服务"))?)
                     .separator()
@@ -292,10 +298,18 @@ pub fn run() {
                     .build()?;
                 app.set_menu(menu)?;
                 app.on_menu_event(|app, event| {
-                    if event.id().as_ref() == "menu-new-session" {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.emit("rustshell://menu-new-session", ());
+                    match event.id().as_ref() {
+                        "menu-new-session" => {
+                            if let Some(w) = app.get_webview_window("main") {
+                                let _ = w.emit("rustshell://menu-new-session", ());
+                            }
                         }
+                        "menu-settings" => {
+                            if let Some(w) = app.get_webview_window("main") {
+                                let _ = w.emit("rustshell://menu-settings", ());
+                            }
+                        }
+                        _ => {}
                     }
                 });
             }

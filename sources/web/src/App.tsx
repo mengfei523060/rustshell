@@ -129,6 +129,22 @@ export default function App() {
     };
   }, []);
 
+  // 菜单栏「应用 → 设置…」（⌘,）：打开设置中心。
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void listen("rustshell://menu-settings", () => {
+      setSettingsOpen(true);
+    }).then((f) => {
+      if (disposed) f();
+      else unlisten = f;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [setSettingsOpen]);
+
   // P3.5：ping 生命周期绑定终端标签页（标签开 → 启动持续 ping，标签关 → 停止；
   // sync 幂等：集合对齐，新增启动、移除停止）。会话树节点据此渲染 RTT 徽标。
   useEffect(() => {
