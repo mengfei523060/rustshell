@@ -10,6 +10,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
 import "@xterm/xterm/css/xterm.css";
 import { pendingHostKey, termOpen, termResize, sessionState } from "../../ipc/client";
 import { parseError } from "../../lib/errors";
@@ -48,6 +49,23 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
     resultCount: number;
     index: number;
   } | null>(null);
+  /** 终端区域中文右键菜单（替代 WKWebView 原生英文菜单） */
+  const [termCtx, setTermCtx] = useState<{ x: number; y: number } | null>(null);
+
+  // 菜单关闭：点击任意处 / Esc
+  useEffect(() => {
+    if (!termCtx) return;
+    const close = () => setTermCtx(null);
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setTermCtx(null);
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [termCtx]);
 
   // P6.2/P6.3：主题与字体设置（创建时用初值；变更经下方 effect 联动，不重建终端）
   const theme = useSettings((s) => s.theme);
@@ -252,7 +270,63 @@ export default function TerminalView({ sessionId }: { sessionId: string }) {
           <span className="terminal-error-hint">（{parseError(error).hint}）</span>
         </div>
       )}
-      <div className="terminal-host" ref={containerRef} />
+      <div
+        className="terminal-host"
+        ref={containerRef}
+        onContextMenu={(ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          setTermCtx({ x: ev.clientX, y: ev.clientY });
+        }}
+      />
+      {termCtx && (
+        <div
+          className="ctx-menu"
+          style={{ left: termCtx.x, top: termCtx.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            onClick={() => {
+              const sel = termRef.current?.getSelection() ?? "";
+              if (sel) void navigator.clipboard?.writeText(sel).catch(() => {});
+              setTermCtx(null);
+            }}
+          >
+            复制
+          </div>
+          <div
+            onClick={() => {
+              void (async () => {
+                try {
+                  const t = await invoke<string>("plugin:clipboard-manager|read_text");
+                  if (t) void emit(stdinEventName(sessionId), encodeStdin(t));
+                } catch {
+                  /* 剪贴板不可读（空/无权限）：静默 */
+                }
+              })();
+              setTermCtx(null);
+            }}
+          >
+            粘贴
+          </div>
+          <div
+            onClick={() => {
+              termRef.current?.selectAll();
+              setTermCtx(null);
+            }}
+          >
+            全选
+          </div>
+          <div
+            onClick={() => {
+              termRef.current?.clear();
+              setTermCtx(null);
+            }}
+          >
+            清屏
+          </div>
+        </div>
+      )}
       {searchOpen && (
         <div className="term-search">
           <input

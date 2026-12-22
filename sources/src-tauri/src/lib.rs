@@ -53,6 +53,7 @@ fn app_info() -> AppInfo {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
         // P6.11 单实例强制：再次启动时不新开窗口，回调里拉起并聚焦已有主窗口
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
