@@ -30,4 +30,14 @@ fi
 DEST="$ROOT/$(basename "$APP")"
 rm -rf "$DEST"
 cp -R "$APP" "$DEST"
+
+# 4) ad-hoc bundle 签名（必需）：无 bundle 签名的包会被 macOS「本地网络」(TCC) 隐私拦截，
+#    连局域网地址时 TCP 层直接 EHOSTUNREACH——日志表现为 CONNECT_NO_ROUTE / os error 65，
+#    而 shell 侧 ping/nc 全通（2026-12-20 事故；12-21 重建后复发，见 PROGRESS.md）。
+#    tauri build 无签名身份时不产生 bundle 级签名（二进制只余 linker ad-hoc 签名，
+#    codesign -dv 显示 Identifier=rustshell + linker-signed 即未签 bundle）。
+#    注意：TCC 权限按 cdhash 记录，重建改变二进制内容后需在系统弹窗重新放行一次；
+#    一劳永逸 = Developer ID 签名+公证（sign_notarize.sh，待证书）。
+codesign --force --deep --sign - "$DEST"
+codesign --verify --deep --strict "$DEST" && echo "codesign verify: OK"
 echo "OK: $DEST"
