@@ -12,11 +12,13 @@ import {
   setProxyCredential,
   clearProxyCredential,
   testConnection,
+  sshAgentList,
   type AuthType,
   type Session,
   type TestResult,
+  type AgentInfo,
 } from "../../ipc/client";
-import { parseError } from "../../lib/errors";
+import { errorSummary, parseError } from "../../lib/errors";
 import { useSessions } from "../../stores/sessions";
 import { useTerminals } from "../../stores/terminals";
 import { HostKeyConfirmDialog, type HostKeyPrompt } from "./HostKeyConfirmDialog";
@@ -51,6 +53,10 @@ interface FormState {
   proxyPass: string;
   /** 兼容模式（PLAN §299）：老服务器追加 SHA1 kex/CBC/DSA 等遗留算法 */
   insecureCompat: boolean;
+  /** v4：SSH agent 认证 socket 路径（authType=agent 时必填） */
+  agentSocket: string;
+  /** v4：选定签名密钥 SHA256 指纹（空 = agent 首把） */
+  agentFingerprint: string;
 }
 
 const emptyForm = (defaultGroupId?: string | null): FormState => ({
@@ -69,6 +75,8 @@ const emptyForm = (defaultGroupId?: string | null): FormState => ({
   proxyUser: "",
   proxyPass: "",
   insecureCompat: false,
+  agentSocket: "",
+  agentFingerprint: "",
 });
 
 /** 解析会话 proxy_json 到表单（编辑回填；损坏 JSON 静默忽略） */
@@ -129,6 +137,8 @@ const fromSession = (s: Session): FormState => ({
   keyPath: s.keyPath ?? "",
   password: "",
   insecureCompat: s.insecureCompat,
+  agentSocket: s.agentSocket ?? "",
+  agentFingerprint: s.agentFingerprint ?? "",
   ...parseProxyJson(s.proxyJson),
   proxyPass: "",
 });
@@ -163,6 +173,29 @@ export default function ConnectDialog({
   >(null);
   /** 保存并连接流程中已保存的会话（指纹确认后直接重连用） */
   const [pendingConnect, setPendingConnect] = useState<Session | null>(null);
+  /** agent 认证选择器数据：null = 未加载；[] = 无可达 agent */
+  const [agents, setAgents] = useState<AgentInfo[] | null>(null);
+
+  /** 枚举可达 SSH agent（打开对话框且选 agent 认证时加载） */
+  const loadAgents = async () => {
+    try {
+      setAgents(await sshAgentList());
+    } catch (e) {
+      setAgents([]);
+      setErr(errorSummary(String(e)));
+    }
+  };
+
+  // v4：选 agent 认证且未加载过时拉取 agent 列表
+  useEffect(() => {
+    if (open && form.authType === "agent" && agents === null) void loadAgents();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, form.authType]);
+
+  /** 签名密钥候选：仅选定 socket 的密钥；未选 socket 时列全部 */
+  const visibleAgents = form.agentSocket.trim()
+    ? (agents ?? []).filter((a) => a.socket === form.agentSocket.trim())
+    : (agents ?? []);
 
   useEffect(() => {
     if (open) {
@@ -196,6 +229,8 @@ export default function ConnectDialog({
       return { ok: false, error: "端口须为 1–65535 的整数" };
     if (form.authType === "key" && !form.keyPath.trim())
       return { ok: false, error: "公钥认证需要填写私钥文件路径" };
+    if (form.authType === "agent" && !form.agentSocket.trim())
+      return { ok: false, error: "SSH agent 认证需要选择 agent socket" };
     // P6.1 代理校验（启用时必填项）
     if (form.proxyEnabled) {
       if (!form.proxyHost.trim()) return { ok: false, error: "请填写代理主机地址" };
@@ -218,6 +253,11 @@ export default function ConnectDialog({
     proxyJson: buildProxyJson(form),
     proxyPassword: form.proxyPass || null,
     insecureCompat: form.insecureCompat,
+    agentSocket: form.authType === "agent" ? form.agentSocket.trim() : null,
+    agentFingerprint:
+      form.authType === "agent" && form.agentFingerprint.trim()
+        ? form.agentFingerprint.trim()
+        : null,
   });
 
   /** 展示测试结果；首连 pending → 弹指纹确认框 */
@@ -273,13 +313,18 @@ export default function ConnectDialog({
       keyPath: form.authType === "key" ? form.keyPath.trim() : null,
       proxyJson,
       insecureCompat: form.insecureCompat,
+      agentSocket: form.authType === "agent" ? form.agentSocket.trim() : null,
+      agentFingerprint:
+        form.authType === "agent" && form.agentFingerprint.trim()
+          ? form.agentFingerprint.trim()
+          : null,
     });
     if (!saved) {
       setErr("保存失败，详见状态栏错误信息");
       return null;
     }
     // P1.3：密码只进钥匙串。留空 = 保留已存密码（编辑时）；新建时留空则无密码。
-    if (form.password && form.authType !== "key") {
+    if (form.password && form.authType !== "key" && form.authType !== "agent") {
       try {
         await setCredential(saved.id, form.password);
       } catch (e) {
@@ -436,6 +481,7 @@ export default function ConnectDialog({
               <option value="password">密码</option>
               <option value="key">公钥</option>
               <option value="keyboard_interactive">Keyboard Interactive</option>
+              <option value="agent">SSH Agent</option>
             </select>
           </label>
           {form.authType === "key" && (
@@ -444,11 +490,57 @@ export default function ConnectDialog({
               <input
                 value={form.keyPath}
                 onChange={(e) => set("keyPath", e.target.value)}
-                placeholder="~/.ssh/id_ed25519"
+              placeholder="~/.ssh/id_ed25519"
               />
             </label>
           )}
-          {form.authType !== "key" && (
+          {form.authType === "agent" && (
+            <div className="span2 agent-picker">
+              <div className="row">
+                <label>
+                  agent socket<span className="req">*</span>
+                  <select
+                    value={form.agentSocket}
+                    onChange={(e) => set("agentSocket", e.target.value)}
+                  >
+                    <option value="">（自动发现）</option>
+                    {(agents ?? []).map((a) => (
+                      <option key={a.socket} value={a.socket}>
+                        {a.socket}（{a.source}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="button" className="ghost" onClick={() => void loadAgents()}>
+                  刷新
+                </button>
+              </div>
+              <label>
+                签名密钥
+                <select
+                  value={form.agentFingerprint}
+                  onChange={(e) => set("agentFingerprint", e.target.value)}
+                >
+                  <option value="">（首把）</option>
+                  {visibleAgents.flatMap((a) =>
+                    a.keys.map((k) => (
+                      <option key={`${a.socket}|${k.fingerprint}`} value={k.fingerprint}>
+                        {k.fingerprint} {k.comment}
+                        {k.certificate ? "（证书）" : ""}
+                      </option>
+                    )),
+                  )}
+                </select>
+              </label>
+              {agents !== null && agents.length === 0 && (
+                <p className="hint">
+                  未发现可达 agent：需 ssh-agent 已启动（ssh-add），或 gpg-agent 开启
+                  enable-ssh-support。
+                </p>
+              )}
+            </div>
+          )}
+          {form.authType !== "key" && form.authType !== "agent" && (
             <label className="span2">
               密码
               <input

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh::client::{self, AuthResult, Handler, KeyboardInteractiveAuthResponse};
+use russh::keys::agent::client::AgentClient;
 use russh::keys::{self, Algorithm, HashAlg, PublicKey, PublicKeyOrCertificate};
 
 /// AcceptNew 策略下服务器公钥的暂存通道：
@@ -46,6 +47,12 @@ pub enum Auth {
     /// keyboard-interactive：对服务器每个质询以钥匙串存储的密码应答。
     /// MFA/OTP 多因子质询暂不支持（P1.4 范围外，见 PROGRESS.md）。
     KeyboardInteractive { password: String },
+    /// SSH agent 认证（ssh-agent / gpg-agent）：私钥在 agent 内，客户端只签名。
+    /// fingerprint = 选定密钥 SHA256 指纹（None = agent 首把）。
+    Agent {
+        socket: String,
+        fingerprint: Option<String>,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -396,6 +403,36 @@ pub async fn connect(params: ConnectParams) -> Result<Session, SshError> {
         Auth::KeyboardInteractive { password } => {
             keyboard_interactive(&mut handle, &params.user, password).await?;
             AuthResult::Success
+        }
+        Auth::Agent {
+            socket,
+            fingerprint,
+        } => {
+            let mut agent = AgentClient::connect_uds(socket.as_str())
+                .await
+                .map_err(|e| SshError::Auth(format!("agent 连接失败（{socket}）：{e}")))?;
+            // OpenSSH session-bind：请求密钥前绑定当前服务器会话（防转发劫持）
+            if let Some(binding) = handle.agent_session_binding() {
+                agent
+                    .bind_session(binding, false)
+                    .await
+                    .map_err(|e| SshError::Auth(format!("agent bind_session 失败：{e}")))?;
+            }
+            let identities = agent
+                .request_identities()
+                .await
+                .map_err(|e| SshError::Auth(format!("agent 取密钥失败：{e}")))?;
+            let idx = super::agent::select_identity(&identities, fingerprint.as_deref())
+                .ok_or_else(|| {
+                    SshError::Auth(
+                        "agent 中无可用密钥（检查 ssh-add -l 或会话指纹设置）".to_string(),
+                    )
+                })?;
+            let key = super::agent::identity_public_key(&identities[idx]);
+            handle
+                .authenticate_publickey_with(params.user.as_str(), key, None, &mut agent)
+                .await
+                .map_err(|e| SshError::Auth(format!("agent 签名失败：{e}")))?
         }
     };
 

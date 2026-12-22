@@ -310,6 +310,7 @@ pub fn run() {
             ipc::sessions::list_groups,
             ipc::sessions::save_session,
             ipc::sessions::delete_session,
+            ipc::sessions::ssh_agent_list,
             ipc::sessions::reorder_sessions,
             ipc::sessions::save_group,
             ipc::sessions::delete_group,

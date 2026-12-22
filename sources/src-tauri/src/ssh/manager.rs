@@ -237,6 +237,8 @@ impl SessionManager {
         auth_type: AuthType,
         key_path: Option<&str>,
         draft_password: Option<&str>,
+        agent_socket: Option<&str>,
+        agent_fingerprint: Option<&str>,
     ) -> Result<Auth, SshError> {
         match auth_type {
             AuthType::Password => {
@@ -277,6 +279,21 @@ impl SessionManager {
                 };
                 Ok(Auth::KeyboardInteractive { password: pw })
             }
+            AuthType::Agent => {
+                let socket = agent_socket
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| {
+                        SshError::Other("agent 认证需配置 agent socket（agent_socket）".to_string())
+                    })?;
+                Ok(Auth::Agent {
+                    socket: socket.to_string(),
+                    fingerprint: agent_fingerprint
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string),
+                })
+            }
         }
     }
 
@@ -316,7 +333,14 @@ impl SessionManager {
     /// 失败 → `Error{message}`。AcceptNew 首连时服务器公钥入 pending（前端确认）。
     pub async fn connect(&self, session: &DbSession) -> Result<(), SshError> {
         let auth =
-            Self::assemble_auth(&session.id, session.auth_type, session.key_path.as_deref(), None)
+            Self::assemble_auth(
+                &session.id,
+                session.auth_type,
+                session.key_path.as_deref(),
+                None,
+                session.agent_socket.as_deref(),
+                session.agent_fingerprint.as_deref(),
+            )
                 .await?;
         // P6.1：会话级代理（proxy_json + 钥匙串代理密码）
         let proxy =
@@ -437,7 +461,14 @@ impl SessionManager {
     /// HOSTKEY_UNKNOWN 错误，由用户重连终端完成确认）。
     async fn do_open_sftp(&self, session: &DbSession) -> Result<DataConn, SshError> {
         let auth =
-            Self::assemble_auth(&session.id, session.auth_type, session.key_path.as_deref(), None)
+            Self::assemble_auth(
+                &session.id,
+                session.auth_type,
+                session.key_path.as_deref(),
+                None,
+                session.agent_socket.as_deref(),
+                session.agent_fingerprint.as_deref(),
+            )
                 .await?;
         let proxy =
             Self::assemble_proxy(session.proxy_json.as_deref(), &session.id, None).await?;

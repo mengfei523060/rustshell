@@ -13,7 +13,7 @@ export const appInfo = () => invoke<AppInfo>("app_info");
 
 // ---- P1.2 会话树 ----
 
-export type AuthType = "password" | "key" | "keyboard_interactive";
+export type AuthType = "password" | "key" | "keyboard_interactive" | "agent";
 
 export interface Session {
   id: string;
@@ -27,6 +27,10 @@ export interface Session {
   proxyJson: string | null;
   /** 兼容模式（PLAN §299）：老服务器追加遗留算法（v3 迁移列，老会话默认 false） */
   insecureCompat: boolean;
+  /** v4：agent 认证 socket 路径（authType=agent 时非空） */
+  agentSocket: string | null;
+  /** v4：选定密钥 SHA256 指纹（null = agent 首把） */
+  agentFingerprint: string | null;
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
@@ -51,6 +55,10 @@ export interface SessionDraft {
   proxyJson?: string | null;
   /** 兼容模式开关（缺省 false） */
   insecureCompat?: boolean;
+  /** v4：agent socket 路径（authType=agent 时必填） */
+  agentSocket?: string | null;
+  /** v4：选定密钥 SHA256 指纹（null/缺省 = agent 首把） */
+  agentFingerprint?: string | null;
 }
 
 export const listSessions = () => invoke<Session[]>("list_sessions");
@@ -153,7 +161,28 @@ export interface TestDraft {
   proxyPassword?: string | null;
   /** 兼容模式（草稿探测用；已保存会话后端从 DB 读） */
   insecureCompat?: boolean;
+  /** v4：agent socket 路径（草稿探测用；已保存会话后端从 DB 读） */
+  agentSocket?: string | null;
+  /** v4：选定密钥 SHA256 指纹（草稿探测用；已保存会话后端从 DB 读） */
+  agentFingerprint?: string | null;
 }
+
+/** agent 内单把密钥（对应后端 ssh/agent.rs AgentKeyInfo） */
+export interface AgentKeyInfo {
+  fingerprint: string;
+  comment: string;
+  certificate: boolean;
+}
+
+/** 一个可达 agent 及其持有密钥（对应后端 ssh/agent.rs AgentInfo） */
+export interface AgentInfo {
+  socket: string;
+  /** 发现来源：env / launchctl / launchd / gpg */
+  source: string;
+  keys: AgentKeyInfo[];
+}
+
+export const sshAgentList = () => invoke<AgentInfo[]>("ssh_agent_list");
 
 export const testConnection = (draft: TestDraft) =>
   invoke<TestResult>("test_connection", { draft });

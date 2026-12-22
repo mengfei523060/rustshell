@@ -27,6 +27,10 @@ pub struct SessionDraft {
     pub proxy_json: Option<String>,
     /// 兼容模式（PLAN §299；v3 迁移列）：老服务器追加遗留算法
     pub insecure_compat: bool,
+    /// v4：agent socket 路径（auth_type=agent 时必填）
+    pub agent_socket: Option<String>,
+    /// v4：选定密钥 SHA256 指纹（None = agent 首把）
+    pub agent_fingerprint: Option<String>,
 }
 
 impl SessionDraft {
@@ -41,6 +45,8 @@ impl SessionDraft {
             key_path: self.key_path.clone(),
             proxy_json: self.proxy_json.clone(),
             insecure_compat: self.insecure_compat,
+            agent_socket: self.agent_socket.clone(),
+            agent_fingerprint: self.agent_fingerprint.clone(),
         }
     }
 }
@@ -91,6 +97,12 @@ pub async fn delete_session(db: State<'_, Db>, id: String) -> Result<(), String>
     db.delete_session(&id).await.map_err(err)
 }
 
+/// 枚举可达 SSH agent（ssh-agent / gpg-agent）及其持有密钥（连接对话框 agent 认证选择器）。
+#[tauri::command]
+pub async fn ssh_agent_list() -> Result<Vec<crate::ssh::agent::AgentInfo>, String> {
+    Ok(crate::ssh::agent::discover().await)
+}
+
 #[tauri::command]
 pub async fn reorder_sessions(db: State<'_, Db>, ids: Vec<String>) -> Result<(), String> {
     db.reorder_sessions(&ids).await.map_err(err)
@@ -139,6 +151,10 @@ pub struct TestDraft {
     pub proxy_password: Option<String>,
     /// 兼容模式（草稿探测用；已保存会话从 DB 读）
     pub insecure_compat: Option<bool>,
+    /// v4：agent socket 路径（草稿探测用；已保存会话从 DB 读）
+    pub agent_socket: Option<String>,
+    /// v4：选定密钥 SHA256 指纹（草稿探测用；已保存会话从 DB 读）
+    pub agent_fingerprint: Option<String>,
 }
 
 /// 连接+认证探测（§2.5）：不回显密码；首连返回待确认指纹（hostKey.pending）。
@@ -149,7 +165,7 @@ pub async fn test_connection(
     draft: TestDraft,
 ) -> Result<TestResult, String> {
     // 解析探测目标：已保存会话读 DB；未保存草稿用入参
-    let (host, port, user, auth_type, key_path, proxy_json, insecure_compat) =
+    let (host, port, user, auth_type, key_path, proxy_json, insecure_compat, agent_socket, agent_fingerprint) =
         if let Some(id) = draft.session_id.as_deref() {
         let sess = db
             .get_session(id)
@@ -164,6 +180,8 @@ pub async fn test_connection(
             sess.key_path,
             sess.proxy_json,
             sess.insecure_compat,
+            sess.agent_socket,
+            sess.agent_fingerprint,
         )
     } else {
         (
@@ -180,6 +198,8 @@ pub async fn test_connection(
             draft.key_path.clone(),
             draft.proxy_json.clone(),
             draft.insecure_compat.unwrap_or(false),
+            draft.agent_socket.clone(),
+            draft.agent_fingerprint.clone(),
         )
     };
     // 钥匙串查找 id：草稿用占位符（永远无钥匙串条目，密码必须随草稿传入）
@@ -192,6 +212,8 @@ pub async fn test_connection(
         auth_type,
         key_path.as_deref(),
         draft.password.as_deref(),
+        agent_socket.as_deref(),
+        agent_fingerprint.as_deref(),
     )
     .await
     .map_err(|e| e.to_string())?;
