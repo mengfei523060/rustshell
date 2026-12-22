@@ -75,9 +75,23 @@ pub async fn stat(sftp: &SftpSession, path: &str) -> Result<FileEntry, SshError>
     ))
 }
 
-/// 创建目录（单级；递归创建用 mkdir -p 语义时前端循环调用）。
+/// 创建目录（单级；多级创建用 mkdir -p 语义的 ensure_dirs）。
 pub async fn mkdir(sftp: &SftpSession, path: &str) -> Result<(), SshError> {
     sftp.create_dir(path).await.map_err(sftp_err)
+}
+
+/// 逐级确保远端目录存在（mkdir -p 语义：try_exists 跳过已有；create_dir 建缺失级）。
+/// 空段与 "."/".." 段跳过。
+pub(crate) async fn ensure_dirs(sftp: &SftpSession, path: &str) -> Result<(), SshError> {
+    let mut acc = String::new();
+    for seg in path.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..") {
+        acc.push('/');
+        acc.push_str(seg);
+        if !sftp.try_exists(acc.as_str()).await.map_err(sftp_err)? {
+            sftp.create_dir(acc.as_str()).await.map_err(sftp_err)?;
+        }
+    }
+    Ok(())
 }
 
 /// 删除：`is_dir=true` → remove_dir，否则 remove_file（幂等性由服务器决定）。

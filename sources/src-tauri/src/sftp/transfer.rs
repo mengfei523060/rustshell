@@ -25,7 +25,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, Semaphore};
 
-use super::ops::sftp_err;
+use super::ops::{ensure_dirs, sftp_err};
 use crate::ssh::client::SshError;
 
 /// 并发上限（PLAN §5 2.3「并发队列（默认 3）」；P6 设置项可调）。
@@ -754,7 +754,7 @@ async fn run_upload(
 
     let outcome = async {
         let parent = remote_parent(&task.dst);
-        ensure_remote_dir(&sftp, &parent).await?;
+        ensure_dirs(&sftp, &parent).await?;
         // create = 打开或截断创建（同名覆盖；P5 改断点续传时调整）
         let mut wf = sftp.create(task.dst.as_str()).await.map_err(sftp_err)?;
         let mut lf = tokio::fs::File::open(task.src.as_str())
@@ -824,19 +824,6 @@ pub fn remote_parent(dst: &str) -> String {
         Some((dir, _)) if !dir.is_empty() => dir.to_string(),
         _ => "/".to_string(),
     }
-}
-
-/// 逐级确保远端目录存在（try_exists 跳过已有；create_dir 建缺失级）。
-async fn ensure_remote_dir(sftp: &SftpSession, path: &str) -> Result<(), SshError> {
-    let mut acc = String::new();
-    for seg in path.split('/').filter(|s| !s.is_empty() && *s != "." && *s != "..") {
-        acc.push('/');
-        acc.push_str(seg);
-        if !sftp.try_exists(acc.as_str()).await.map_err(sftp_err)? {
-            sftp.create_dir(acc.as_str()).await.map_err(sftp_err)?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
