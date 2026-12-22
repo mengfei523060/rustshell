@@ -11,14 +11,11 @@ use std::sync::Arc;
 use russh_sftp::client::SftpSession;
 use tauri::{AppHandle, State};
 
+use crate::ipc::err;
 use crate::sftp::transfer::{self, TransferManager, TransferStatus};
 use crate::sftp::pack;
 use crate::ssh::manager::SessionManager;
 use crate::store::Db;
-
-fn err(e: anyhow::Error) -> String {
-    format!("{e:#}")
-}
 
 /// 确保数据连接存在（建立或复用），返回 sftp 句柄。
 async fn ensure_sftp(

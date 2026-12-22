@@ -6,13 +6,9 @@
 
 use tauri::{AppHandle, State};
 
+use crate::ipc::err;
 use crate::ssh::manager::{ConnState, SessionManager};
 use crate::store::Db;
-
-/// 错误格式化：`{:#}` 保留 anyhow 上下文链（与 sessions.rs 一致）。
-fn err(e: anyhow::Error) -> String {
-    format!("{e:#}")
-}
 
 /// 打开终端：确保连接已建立（未连接则 connect），并订阅 stdin 事件。
 /// 前端终端面板挂载时调用；失败时前端展示错误（含首次连接的指纹确认流程）。

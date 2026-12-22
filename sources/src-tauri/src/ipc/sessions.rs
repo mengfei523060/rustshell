@@ -4,16 +4,12 @@
 //! 错误类型用 String（tauri 2 要求 IpcResponse 错误可序列化，anyhow::Error 不行）；
 //! P1.8 会换成结构化错误码 + 中文文案表。
 
+use crate::ipc::err;
 use crate::ssh::manager::{ConnState, HostKeyInfo, SessionManager, TestResult, TestTarget};
 use crate::store::{AuthType, Db, Group, Session, SessionInput};
 use serde::Deserialize;
 use std::collections::HashMap;
 use tauri::State;
-
-/// 错误格式化：`{:#}` 保留 anyhow 的上下文链（如 "创建数据目录失败：...: Operation not permitted"）。
-fn err(e: anyhow::Error) -> String {
-    format!("{e:#}")
-}
 
 /// 前端保存会话用 DTO（id 为 None 时新建）。
 #[derive(Debug, Deserialize)]

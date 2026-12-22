@@ -13,11 +13,8 @@ use std::collections::HashMap;
 
 use tauri::State;
 
+use crate::ipc::err;
 use crate::store::Db;
-
-fn err(e: anyhow::Error) -> String {
-    format!("{e:#}")
-}
 
 /// 读单个设置键（不存在 → Ok(None)）。
 #[tauri::command]

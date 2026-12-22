@@ -5,13 +5,10 @@
 //! 操作命令（sftp_list/stat/mkdir/remove/rename）要求数据连接已建立
 //! （未建立 → 错误提示先 sftp_open）。
 
+use crate::ipc::err;
 use crate::ssh::manager::{ConnState, SessionManager};
 use crate::store::Db;
 use tauri::State;
-
-fn err(e: anyhow::Error) -> String {
-    format!("{e:#}")
-}
 
 /// 取数据连接句柄；未建立时给出可操作的错误提示。
 pub(crate) fn require_sftp(
@@ -146,5 +143,4 @@ pub async fn sftp_rename(
         .await
         .map_err(|e| e.frontend_message())
 }
-
 
