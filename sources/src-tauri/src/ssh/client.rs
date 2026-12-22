@@ -8,7 +8,7 @@
 //!   由前端弹指纹确认框，用户接受后 manager 调 `learn_known_hosts_path` 写入。
 //! - keepalive（§3.11）与会话级「兼容模式」（老服务器追加 SHA1/CBC/DSA 算法）。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -517,9 +517,35 @@ fn legacy_preferred() -> russh::Preferred {
 
 /// ~/.ssh/known_hosts（与 OpenSSH 一致）
 pub fn default_known_hosts_path() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(|h| Path::new(&h).join(".ssh").join("known_hosts"))
+    home_dir()
+        .map(|h| h.join(".ssh").join("known_hosts"))
         .unwrap_or_else(|| PathBuf::from(".ssh/known_hosts"))
+}
+
+/// 用户主目录（三平台）：
+/// - Unix：`HOME`；
+/// - Windows：`USERPROFILE`，缺省回退 `HOMEDRIVE`+`HOMEPATH`（如 `C:\Users\foo`）。
+fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let nonempty = |k: &str| std::env::var_os(k).filter(|s| !s.is_empty());
+        if let Some(p) = nonempty("USERPROFILE") {
+            return Some(PathBuf::from(p));
+        }
+        let drive = nonempty("HOMEDRIVE")?;
+        let path = nonempty("HOMEPATH")?;
+        Some(PathBuf::from(format!(
+            "{}{}",
+            drive.to_string_lossy(),
+            path.to_string_lossy()
+        )))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    }
 }
 
 /// OpenSSH 同款指纹（`SHA256:xxx`），供前端指纹确认框展示
@@ -530,6 +556,7 @@ pub fn fingerprint_of(key: &PublicKey) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use russh::keys::known_hosts::{check_known_hosts_path, learn_known_hosts_path};
 
     // 取自 russh 自带测试的 ed25519 公钥。
@@ -556,6 +583,24 @@ mod tests {
         ));
         let _ = std::fs::remove_file(&p);
         p
+    }
+
+    #[test]
+    fn default_known_hosts_is_dot_ssh_known_hosts() {
+        // 以 .ssh/known_hosts 组件结尾（HOME 分支与回退相对路径均满足此断言）
+        let p = default_known_hosts_path();
+        assert!(
+            p.ends_with(std::path::Path::new(".ssh").join("known_hosts")),
+            "unexpected path: {p:?}"
+        );
+    }
+
+    #[test]
+    fn home_dir_found_when_env_set() {
+        // 开发机/CI 必有 HOME（Unix）或 USERPROFILE（Windows）；两者皆无时回退相对路径
+        if std::env::var_os("HOME").is_some() || std::env::var_os("USERPROFILE").is_some() {
+            assert!(home_dir().is_some());
+        }
     }
 
     fn cleanup(p: &Path) {

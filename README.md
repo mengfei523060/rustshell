@@ -26,7 +26,9 @@ cd sources/web && npm install         # 前端依赖
 cd ../src-tauri && cargo tauri dev    # 开发模式
 ```
 
-打包：`bash sources/scripts/build_app.sh` → `RustShell.app` 复制到仓库根目录。
+打包（三平台）：
+- macOS：`bash sources/scripts/build_app.sh` → `RustShell.app` 复制到仓库根目录。
+- Windows / Linux：先 `cd sources/web && npm run build`，再 `cd ../src-tauri && cargo tauri build`（Windows → MSI/NSIS，需 VS Build Tools 与 NASM；Linux → deb/rpm/AppImage）。
 
 ## 项目结构
 

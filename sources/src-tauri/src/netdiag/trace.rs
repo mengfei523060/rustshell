@@ -84,7 +84,40 @@ fn parse_rtts(tokens: &[&str]) -> Vec<Option<f64>> {
                 }
             }
         }
+        // 裸 `<N`（无单位）：Windows tracert 的 `<1` 为亚毫秒标记，ASCII 与
+        // locale 无关；兼容 CJK Windows 代码页乱码（「毫秒」等单位变 U+FFFD）。
+        if t.starts_with('<') {
+            if let Ok(x) = body.parse::<f64>() {
+                rtts.push(Some(x));
+                i += 1;
+                continue;
+            }
+        }
         i += 1;
+    }
+    rtts
+}
+
+/// 结构化 RTT 扫描（仅编码兜底用）：顺序扫纯数字/`*`/`<N` token，遇 4 段 IP
+/// （Windows tracert -d 的行尾地址）即止；乱码段（U+FFFD 等）跳过。
+fn parse_rtts_structural(tokens: &[&str]) -> Vec<Option<f64>> {
+    let mut rtts: Vec<Option<f64>> = Vec::new();
+    for t in tokens {
+        if rtts.len() >= 3 {
+            break;
+        }
+        if *t == "*" {
+            rtts.push(None);
+        } else if looks_like_ip(t) {
+            break; // 行尾 IP：结构化兜底到此为止
+        } else if let Some(body) = t.strip_prefix('<') {
+            if let Ok(x) = body.parse::<f64>() {
+                rtts.push(Some(x));
+            }
+        } else if let Ok(x) = t.parse::<f64>() {
+            rtts.push(Some(x));
+        }
+        // 其余 token（U+FFFD 乱码段、主机名等）跳过
     }
     rtts
 }
@@ -134,11 +167,29 @@ pub fn parse_trace_line(line: &str) -> Option<TraceHop> {
     let rtts = if is_timeout_line {
         vec![None; 3]
     } else {
-        parse_rtts(&rest)
+        let mut rtts = parse_rtts(&rest);
+        // 结构化兜底（编码兜底）：「毫秒」等单位乱码时标准扫描取不到 RTT。
+        // Windows tracert -d 行结构固定：`跳号 rtt rtt rtt ip`——中段纯数字/`*`
+        // token 即 RTT 探测。仅当标准扫描为空且有 IP 时触发（Unix 输出恒带
+        // 单位，标准扫描非空，不受影响）。
+        if rtts.is_empty() && ip.is_some() {
+            rtts = parse_rtts_structural(&rest);
+        }
+        rtts
     };
 
     // 是跳行才返回：有 IP / 有 RTT 探测 / `*` 行；其余（如意外数字行首）丢弃
     if rtts.is_empty() && ip.is_none() && !rest.contains(&"*") {
+        // 编码兜底：CJK Windows 超时行（如「请求超时。」）乱码为纯 U+FFFD——
+        // 无 IP、无数字、无 `*`；含 U+FFFD 的跳号行只可能是本地化超时行。
+        if trimmed.contains('\u{FFFD}') {
+            return Some(TraceHop {
+                hop,
+                host: None,
+                ip: None,
+                rtts: vec![None; 3],
+            });
+        }
         return None;
     }
     Some(TraceHop {
@@ -301,6 +352,36 @@ mod tests {
         let h2 = parse_trace_line("  4    请求超时。").unwrap();
         assert_eq!(h2.hop, 4);
         assert_eq!(h2.rtts, vec![None, None, None]);
+    }
+
+    #[test]
+    fn windows_zh_mojibake_lt_rtts() {
+        // 中文 Windows GBK 输出按 lossy UTF-8 解码：单位「毫秒」变 U+FFFD，
+        // ASCII（<、数字、IP）保留 → 裸 `<N` 规则命中。
+        let line = " 1   <1 \u{FFFD}\u{FFFD}   <1 \u{FFFD}\u{FFFD}   <1 \u{FFFD}\u{FFFD}  192.168.1.1";
+        let h = parse_trace_line(line).unwrap();
+        assert_eq!(h.hop, 1);
+        assert_eq!(h.ip.as_deref(), Some("192.168.1.1"));
+        assert_eq!(h.rtts, vec![Some(1.0), Some(1.0), Some(1.0)]);
+    }
+
+    #[test]
+    fn windows_zh_mojibake_numeric_rtts() {
+        // 正常 RTT（无 `<`）：「3 毫秒」→「3 ???」；标准扫描为空 → 结构化兜底接手
+        let line = " 2   3 \u{FFFD}\u{FFFD}   2 \u{FFFD}\u{FFFD}   5 \u{FFFD}\u{FFFD}  192.168.1.1";
+        let h = parse_trace_line(line).unwrap();
+        assert_eq!(h.rtts, vec![Some(3.0), Some(2.0), Some(5.0)]);
+        assert_eq!(h.ip.as_deref(), Some("192.168.1.1"));
+    }
+
+    #[test]
+    fn windows_zh_mojibake_timeout_hop() {
+        // 「请求超时。」乱码为纯 U+FFFD（无 IP）：跳号行 + U+FFFD → 超时跳
+        let line = "   3     \u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}     \u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}";
+        let h = parse_trace_line(line).unwrap();
+        assert_eq!(h.hop, 3);
+        assert_eq!(h.ip, None);
+        assert_eq!(h.rtts, vec![None, None, None]);
     }
 
     #[test]

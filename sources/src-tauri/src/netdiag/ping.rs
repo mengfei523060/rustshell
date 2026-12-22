@@ -56,7 +56,12 @@ struct Reply {
 /// - macOS：`64 bytes from 1.1.1.1: icmp_seq=0 ttl=59 time=12.345 ms`
 /// - Windows EN：`Reply from 1.1.1.1: bytes=32 time=1ms TTL=64`（无 seq）
 /// - Windows ZH：`来自 1.1.1.1 的回复: 字节=32 时间=2ms TTL=64`（无 seq）
-/// - `time<1ms`（毫秒级以下，Windows/macOS 均可能）→ rtt = 0.0
+/// - `time<1ms`（毫秒级以下，Windows/macOS 均可能）→ 按上界 1.0 报告
+///
+/// 编码兜底（三平台）：中/日文 Windows 子进程按系统代码页（GBK 等）输出，
+/// 经管道读取为 lossy UTF-8 →「时间」等关键词变乱码不可匹配。回包行恒含
+/// ASCII `TTL=`（全 locale 一致），且 RTT 是行内唯一「数字+ms」→ 锚点未中时
+/// 对含 `TTL=` 的行退回扫描「数字+ms」。头部/统计行不含 `TTL=`，天然排除。
 ///
 /// 非回包行（头部、统计、错误等）返回 None。
 fn parse_reply(line: &str) -> Option<Reply> {
@@ -69,6 +74,9 @@ fn parse_reply(line: &str) -> Option<Reply> {
         "time"
     } else if line.contains("时间") {
         "时间"
+    } else if lower.contains("ttl=") {
+        // 编码兜底：乱码回包行——直接扫 ASCII「数字+ms」
+        return parse_reply_rtt(line).map(|rtt_ms| Reply { seq, rtt_ms });
     } else {
         return None;
     };
@@ -81,6 +89,33 @@ fn parse_reply(line: &str) -> Option<Reply> {
     Some(Reply { seq, rtt_ms })
 }
 
+/// 编码兜底 RTT 提取：找行内首个 `数字[.数字]` + 空白 + `ms`（ASCII 在任何
+/// CJK 编码下均保留）。仅对确认含 `TTL=` 的行调用。
+fn parse_reply_rtt(line: &str) -> Option<f64> {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
+                i += 1;
+            }
+            let mut j = i;
+            while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+                j += 1;
+            }
+            if bytes[j..].starts_with(b"ms") {
+                if let Ok(v) = line[start..i].parse::<f64>() {
+                    return Some(v);
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
 /// 提取 `icmp_seq=N`（不存在 → None）。
 fn extract_seq(line: &str) -> Option<u64> {
     let (_, rest) = line.split_once("icmp_seq=")?;
@@ -91,13 +126,21 @@ fn extract_seq(line: &str) -> Option<u64> {
 /// 判断是否超时/不可达行（丢包信号）。
 fn is_timeout(line: &str) -> bool {
     let lower = line.to_lowercase();
-    lower.contains("request timed out")
+    if lower.contains("request timed out")
         || lower.contains("timeout")
         || line.contains("请求超时")
         || line.contains("超时")
         || line.contains("无法访问目标主机")
         || lower.contains("host unreachable")
         || lower.contains("destination unreachable")
+    {
+        return true;
+    }
+    // 编码兜底：CJK Windows 超时行乱码（如 GBK「请求超时。」变 lossy UTF-8）
+    // 关键词不可匹配。超时行不含任何 ASCII 数字（头部/回包/统计行都含数字，
+    // CJK 编码亦不产生 ASCII 数字字节）→「非空且无数字」判为丢失信号。
+    let trimmed = line.trim();
+    !trimmed.is_empty() && !trimmed.chars().any(|c| c.is_ascii_digit())
 }
 
 /// seq 间隙丢包数：prev → cur 之间丢失的包数（cur ≤ prev+1 → 0）。
@@ -345,6 +388,33 @@ mod tests {
         assert!(is_timeout("来自 192.168.1.1 的回复: 无法访问目标主机。"));
         assert!(is_timeout("Destination Host Unreachable"));
         assert!(!is_timeout("64 bytes from 1.1.1.1: icmp_seq=1 ttl=64 time=1 ms"));
+    }
+
+    #[test]
+    fn parse_windows_zh_gbk_mojibake_reply() {
+        // 模拟中文 Windows GBK 输出按 lossy UTF-8 解码：「来自/字节/时间」全变
+        // U+FFFD，ASCII（IP/数字/ms/TTL=）保留 → 编码兜底命中。
+        let line =
+            "\u{FFFD}\u{FFFD} 192.168.1.1 \u{FFFD}\u{FFFD}: \u{FFFD}\u{FFFD}\u{FFFD}=32 \u{FFFD}\u{FFFD}\u{FFFD}=2ms TTL=64";
+        let r = parse_reply(line).unwrap();
+        assert_eq!(r.seq, None);
+        assert!((r.rtt_ms - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn gbk_mojibake_stats_not_reply() {
+        // 中文 Windows 统计行乱码（「最短 = 0ms」）：不含 TTL= → 不得误判为回包
+        let line = "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}: \u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} = 0ms, \u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD} = 1ms";
+        assert!(parse_reply(line).is_none());
+    }
+
+    #[test]
+    fn timeout_detection_gbk_mojibake() {
+        // 「请求超时。」乱码为纯 U+FFFD：无关键词、无数字 → 兜底命中
+        assert!(is_timeout("\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}"));
+        // 头部行含数字，不受兜底影响
+        assert!(!is_timeout("Pinging 1.1.1.1 [1.1.1.1] with 32 bytes of data:"));
+        assert!(!is_timeout("PING 192.168.1.1 (192.168.1.1): 56 data bytes"));
     }
 
     #[test]

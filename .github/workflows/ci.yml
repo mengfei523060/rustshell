@@ -24,6 +24,12 @@ jobs:
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
             libdbus-1-dev pkg-config
 
+      # aws-lc-sys（russh 加密后端）在 Windows x86-64 需 NASM 构建汇编，
+      # runner 未预装（prebuilt-nasm 未启用，cargo tree 已核实）→ choco 安装（幂等）。
+      - name: Install NASM (Windows)
+        if: matrix.os == 'windows-latest'
+        run: choco install nasm --no-progress -y
+
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: actions/setup-node@v4
